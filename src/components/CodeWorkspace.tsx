@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   FileCode2,
   Save,
@@ -16,6 +16,7 @@ interface CodeWorkspaceProps {
   files: Record<string, string>;
   streamingFile: string | null;
   readOnly?: boolean;
+  compact?: boolean;
   onSaveFiles: (
     nextFiles: Record<string, string>,
     createSnapshot: boolean
@@ -26,6 +27,7 @@ export function CodeWorkspace({
   files,
   streamingFile,
   readOnly = false,
+  compact = false,
   onSaveFiles,
 }: CodeWorkspaceProps) {
   const { t, locale } = useI18n();
@@ -44,6 +46,7 @@ export function CodeWorkspace({
   const [copied, setCopied] = useState(false);
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
+  const lineNumbersRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setLocalFiles(files);
@@ -110,13 +113,15 @@ export function CodeWorkspace({
   return (
     <div className="h-full flex bg-[#0F172A] text-slate-200 overflow-hidden">
       {/* Left File Explorer */}
-      <div className="w-60 border-r border-slate-800 bg-[#0B1120] flex flex-col shrink-0">
+      {!compact && <div className="w-60 border-r border-slate-800 bg-[#0B1120] flex flex-col shrink-0">
         <div className="h-11 px-3.5 border-b border-slate-800 flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
             <FolderTree className="w-3.5 h-3.5 text-blue-400" />
             {t("filesHeader")} ({Object.keys(localFiles).length})
           </span>
           <button
+            aria-label={locale === "zh" ? "新建文件" : "New file"}
+            disabled={readOnly}
             onClick={() => setAddingFile(!addingFile)}
             className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
@@ -166,15 +171,16 @@ export function CodeWorkspace({
               );
             })}
         </div>
-      </div>
+      </div>}
 
       {/* Right Code Editor Pane */}
       <div className="flex-1 flex flex-col min-w-0">
         <div className="h-11 px-4 border-b border-slate-800 bg-[#0F172A] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-mono text-slate-300 truncate">
-              {activeFile}
-            </span>
+            {compact ? <select aria-label={locale === "zh" ? "选择源码文件" : "Select source file"} value={activeFile}
+              onChange={(event) => setActiveFile(event.target.value)} className="min-w-0 max-w-full text-xs font-mono bg-slate-900 text-slate-300 rounded px-1 py-1">
+              {Object.keys(localFiles).map((path) => <option key={path} value={path}>{path}</option>)}
+            </select> : <span className="text-xs font-mono text-slate-300 truncate">{activeFile}</span>}
             <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
               · {lineCount} {t("linesSuffix")}
             </span>
@@ -198,7 +204,7 @@ export function CodeWorkspace({
               {copied ? t("copiedBtn") : t("copyBtn")}
             </button>
 
-            <button
+            {!readOnly && <><button
               onClick={() => handleSave(false)}
               disabled={readOnly || !isDirty || saving}
               className="inline-flex items-center gap-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg disabled:opacity-40 transition cursor-pointer"
@@ -213,7 +219,7 @@ export function CodeWorkspace({
               className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#3B66F5] hover:bg-[#2F56DF] text-white px-3 py-1.5 rounded-lg disabled:opacity-40 transition cursor-pointer"
             >
               {t("saveNewVersionBtn")}
-            </button>
+            </button></>}
           </div>
         </div>
 
@@ -222,7 +228,7 @@ export function CodeWorkspace({
             {locale === "zh" ? "暂无可展示的源码，请先生成应用或新建文件。" : "No source files yet. Generate an app or create a file."}
           </div>
         ) : <div className="flex-1 min-h-0 flex overflow-hidden relative">
-          <div className="w-12 py-4 bg-[#0B1120] border-r border-slate-800/80 text-right pr-3 select-none font-mono text-xs text-slate-600 leading-6 overflow-hidden">
+          <div ref={lineNumbersRef} className="w-12 shrink-0 py-4 bg-[#0B1120] border-r border-slate-800/80 text-right pr-3 select-none font-mono text-xs text-slate-600 leading-6 overflow-hidden">
             {Array.from({ length: lineCount }, (_, idx) => (
               <div key={idx}>{idx + 1}</div>
             ))}
@@ -232,8 +238,10 @@ export function CodeWorkspace({
             readOnly={readOnly}
             value={currentCode}
             onChange={(e) => handleCodeChange(e.target.value)}
+            onScroll={(event) => { if (lineNumbersRef.current) lineNumbersRef.current.scrollTop = event.currentTarget.scrollTop; }}
             spellCheck={false}
-            className="flex-1 p-4 bg-[#0F172A] text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none overflow-auto"
+            wrap="off"
+            className="flex-1 min-w-0 p-4 bg-[#0F172A] text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none overflow-auto"
           />
         </div>}
       </div>

@@ -1,6 +1,6 @@
 import type { RaceCandidate } from "./types";
 
-export type CodeSourceSelection = "A" | "B" | "current" | null;
+export type CodeSourceSelection = "A" | "B" | "current" | "compare" | null;
 const EMPTY_FILES: Record<string, string> = {};
 
 export function resolveCodeSource(
@@ -15,4 +15,9 @@ export function resolveCodeSource(
   } : {
     files: currentFiles || EMPTY_FILES, candidate: undefined, readOnly: false, key: "current",
   };
+}
+
+export function shouldCompareCode(candidates: RaceCandidate[] | undefined, selection: CodeSourceSelection, defaultCompare = true) {
+  const count = (candidates || []).filter((candidate) => candidate.files && Object.keys(candidate.files).length > 0).length;
+  return count > 1 && (selection === "compare" || (selection === null && defaultCompare));
 }

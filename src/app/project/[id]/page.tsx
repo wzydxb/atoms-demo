@@ -42,7 +42,7 @@ import { AppViewer } from "@/components/AppViewer";
 import { RaceArena } from "@/components/RaceArena";
 import { buildRaceRetryRequest } from "@/lib/race-retry";
 import { recoverPendingRace } from "@/lib/race-recovery";
-import { resolveCodeSource, type CodeSourceSelection } from "@/lib/code-source";
+import { resolveCodeSource, shouldCompareCode, type CodeSourceSelection } from "@/lib/code-source";
 import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { PromptComposer } from "@/components/PromptComposer";
 import { ArtifactRenderer, StepsAccordion } from "@/components/ArtifactCards";
@@ -705,7 +705,13 @@ export default function ProjectWorkspacePage() {
     );
   }
 
-  const codeView = resolveCodeSource(project.currentVersion?.files, activeRace?.candidates, codeSourceSelection);
+  const latestRaceArtifact = [...project.messages].reverse().find((message) => message.artifact?.type === "race_result")?.artifact;
+  const latestCodeRace = latestRaceArtifact?.type === "race_result" ? latestRaceArtifact : undefined;
+  const codeRace = activeRace || latestCodeRace;
+  const defaultCompare = Boolean(activeRace || !project.currentVersion || (latestCodeRace?.selectedVersionId && latestCodeRace.selectedVersionId === project.currentVersionId));
+  const showCodeComparison = shouldCompareCode(codeRace?.candidates, codeSourceSelection, defaultCompare);
+  const compareCandidates = (codeRace?.candidates || []).filter((candidate) => candidate.files && Object.keys(candidate.files).length > 0);
+  const codeView = resolveCodeSource(project.currentVersion?.files, codeRace?.candidates, codeSourceSelection === null && !defaultCompare ? "current" : codeSourceSelection);
   const currentFiles = project.currentVersion?.files || {};
   const sourceFileCount = Object.keys(activeTab === "code" ? codeView.files : currentFiles).length;
   const entryFile = project.currentVersion?.entryFile || "src/App.tsx";
@@ -1251,26 +1257,41 @@ export default function ProjectWorkspacePage() {
 
           {activeTab === "code" && (
             <div className="h-full flex flex-col min-h-0">
-              {activeRace && (
+              {codeRace && (
                 <div className="shrink-0 flex items-center gap-2 px-3 py-2 bg-slate-900 border-b border-slate-700 overflow-x-auto">
-                  {activeRace.candidates.map((candidate) => (
+                  <button type="button" disabled={compareCandidates.length < 2} onClick={() => setCodeSourceSelection("compare")}
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 ${showCodeComparison ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
+                    {locale === "zh" ? "并排对比" : "Side-by-side"}
+                  </button>
+                  {codeRace.candidates.map((candidate) => (
                     <button key={candidate.laneId} type="button"
                       disabled={!candidate.files || Object.keys(candidate.files).length === 0}
                       onClick={() => setCodeSourceSelection(candidate.laneId)}
-                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 ${codeView.candidate?.laneId === candidate.laneId ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
+                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 ${!showCodeComparison && codeView.candidate?.laneId === candidate.laneId ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
                       {locale === "zh" ? "候选" : "Candidate"} {candidate.laneId} · {candidate.modelLabel}
                     </button>
                   ))}
                   {Object.keys(currentFiles).length > 0 && <button type="button" onClick={() => setCodeSourceSelection("current")}
-                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer ${!codeView.readOnly ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer ${!showCodeComparison && !codeView.readOnly ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
                     {locale === "zh" ? "当前版本" : "Current version"}
                   </button>}
                   <span className="shrink-0 text-xs text-slate-400">
-                    {codeView.readOnly ? (locale === "zh" ? "候选源码只读，采纳后可编辑" : "Read-only candidate; adopt to edit") : ""}
+                    {showCodeComparison || codeView.readOnly ? (locale === "zh" ? "候选源码只读，采纳后可编辑" : "Read-only candidate; adopt to edit") : ""}
                   </span>
                 </div>
               )}
-              <div className="flex-1 min-h-0">
+              {showCodeComparison ? <div className="flex-1 min-h-0 overflow-x-auto bg-slate-950">
+                <div className="h-full min-w-[680px] grid grid-cols-2 divide-x divide-slate-700">
+                  {compareCandidates.map((candidate) => <section key={candidate.laneId} aria-label={`${locale === "zh" ? "候选源码" : "Candidate source"} ${candidate.laneId}`} className="min-w-0 min-h-0 flex flex-col">
+                    <div className="shrink-0 px-4 py-2 text-xs font-semibold text-slate-200 bg-slate-900 border-b border-slate-700">
+                      {locale === "zh" ? "候选" : "Candidate"} {candidate.laneId} · {candidate.modelLabel}
+                    </div>
+                    <div className="flex-1 min-h-0">
+                      <CodeWorkspace files={candidate.files!} streamingFile={null} readOnly compact onSaveFiles={handleSaveCodeFiles} />
+                    </div>
+                  </section>)}
+                </div>
+              </div> : <div className="flex-1 min-h-0">
                 <CodeWorkspace
                   key={codeView.key}
                   files={codeView.files}
@@ -1278,7 +1299,7 @@ export default function ProjectWorkspacePage() {
                   streamingFile={codeView.readOnly ? null : streamingFile}
                   onSaveFiles={handleSaveCodeFiles}
                 />
-              </div>
+              </div>}
             </div>
           )}
 
