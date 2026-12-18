@@ -86,6 +86,9 @@ flowchart LR
    - 内置多文件代码树与在线编辑器（支持 `Apply Live` 即时热更新与 `Save New Version`）；
    - 点击 **`Publish`** 生成独立公开访问路由 `/app/[slug]`（带动态 SEO 元信息与右下角 `Built with Atoms · Remix` 悬浮徽章）；
    - 支持一键 **`Export ZIP`** 导出完整可独立运行的 Vite + React + TypeScript 工程压缩包（无平台锁定）。
+6. **全站中英双语切换与跟随系统语言 + 多厂商模型引擎热切换**：
+   - 支持 **跟随系统（System）/ 简体中文 / English** 三态实时切换（自动监听 `navigator.language` 与跨标签页/沙盒 `storage` 同步，连同预置演示应用内部界面同步切换语言）；
+   - 服务端已内置默认大模型密钥（开箱免配置直接生成），同时右上角提供可视化 **大模型引擎配置** 弹窗，支持考官随时一键切换 DeepSeek / OpenRouter / OpenAI / 智谱 GLM / SiliconFlow 等任意 OpenAI 兼容接口。
 
 ### ⏳ 受限于 6-8h 时间窗口暂未实现（主动克制范围）
 - **Race Mode（多模型 2×2 同屏并行竞速对比）**：当前优先把单工作流的多 Agent 协作深度与 Visual Editor 体验打磨扎实，未引入多路并发消耗多倍 Token 的分屏竞速视图。
