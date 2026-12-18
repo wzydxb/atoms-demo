@@ -56,6 +56,11 @@ const DICT = {
     catProductivity: "效率工具",
     catWebsite: "网站应用",
     catGame: "互动游戏",
+    catDataAnalysis: "数据分析",
+    catEcommerce: "电商零售",
+    catCreative: "创意媒体",
+    deleteProjectConfirm: "确定删除该项目吗？删除后无法恢复。",
+    deleteBtn: "删除",
 
     // Prompt Composer
     teamMode: "团队模式",
@@ -235,6 +240,11 @@ const DICT = {
     catProductivity: "Productivity",
     catWebsite: "Website",
     catGame: "Game",
+    catDataAnalysis: "Data Analysis",
+    catEcommerce: "E-commerce",
+    catCreative: "Creative",
+    deleteProjectConfirm: "Delete this project permanently?",
+    deleteBtn: "Delete",
 
     // Prompt Composer
     teamMode: "Team Mode",

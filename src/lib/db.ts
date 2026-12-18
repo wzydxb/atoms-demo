@@ -717,6 +717,33 @@ export async function publishProject(
   };
 }
 
+export async function deleteProject(projectId: string): Promise<boolean> {
+  const db = await ensureDbInitialized();
+  const check = await db.execute({
+    sql: "SELECT id, is_featured FROM projects WHERE id = ?",
+    args: [projectId],
+  });
+  if (check.rows.length === 0) return false;
+  // Protect built-in featured showcase projects from accidental public deletion
+  if (Number(check.rows[0].is_featured) === 1) {
+    return false;
+  }
+
+  await db.execute({
+    sql: "DELETE FROM chat_messages WHERE project_id = ?",
+    args: [projectId],
+  });
+  await db.execute({
+    sql: "DELETE FROM project_versions WHERE project_id = ?",
+    args: [projectId],
+  });
+  await db.execute({
+    sql: "DELETE FROM projects WHERE id = ?",
+    args: [projectId],
+  });
+  return true;
+}
+
 export async function getPublishedAppBySlug(slug: string): Promise<{
   project: Project;
   version: ProjectVersion;

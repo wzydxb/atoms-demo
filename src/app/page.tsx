@@ -14,6 +14,7 @@ import {
   Globe,
   Loader2,
   CheckCircle2,
+  Trash2,
 } from "lucide-react";
 import { AGENT_LIST, THEME_PRESETS } from "@/lib/agents";
 import {
@@ -97,6 +98,7 @@ export default function HomePage() {
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [creating, setCreating] = useState(false);
   const [remixingId, setRemixingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState("All");
   const [hoveredAgent, setHoveredAgent] = useState<AgentId | null>(null);
 
@@ -181,6 +183,26 @@ export default function HomePage() {
     }
   };
 
+  const handleDeleteProject = async (
+    e: React.MouseEvent,
+    projectId: string
+  ) => {
+    e.stopPropagation();
+    if (deletingId) return;
+    if (!window.confirm(t("deleteProjectConfirm"))) return;
+    setDeletingId(projectId);
+    try {
+      const res = await fetch(`/api/projects/${projectId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const categoryItems = [
     { key: "All", label: t("catAll") },
     { key: "My Builds", label: t("catMyBuilds") },
@@ -193,6 +215,9 @@ export default function HomePage() {
     Productivity: t("catProductivity"),
     Website: t("catWebsite"),
     Game: t("catGame"),
+    "Data Analysis": t("catDataAnalysis"),
+    "E-commerce": t("catEcommerce"),
+    Creative: t("catCreative"),
   };
 
   const filteredProjects = projects.filter((p) => {
@@ -525,7 +550,22 @@ export default function HomePage() {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {!proj.isFeatured && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteProject(e, proj.id)}
+                            disabled={deletingId === proj.id}
+                            title={t("deleteBtn")}
+                            className="p-1.5 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                          >
+                            {deletingId === proj.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => handleRemix(e, proj.id)}

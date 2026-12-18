@@ -86,47 +86,89 @@ function detectMentionedAgent(prompt: string): AgentId | null {
   return match[1].toLowerCase() as AgentId;
 }
 
+/**
+ * Automatically detect target response & app UI language from what the user actually wrote!
+ * Falls back to UI locale only when the prompt has no natural language letters (e.g. pure style pin).
+ */
+export function detectPromptLanguage(
+  prompt: string,
+  visualPins?: VisualEditPin[],
+  fallbackLocale: "zh" | "en" = "zh"
+): "zh" | "en" {
+  const stripped = (prompt || "")
+    .replace(/@(mike|iris|emma|bob|alex|sarah)\b/gi, "")
+    .trim();
+  const pinTexts = (visualPins || [])
+    .map((p) => `${p.instruction || ""} ${p.newText || ""}`)
+    .join(" ")
+    .trim();
+  const combined = `${stripped} ${pinTexts}`.trim();
+
+  if (!combined) return fallbackLocale;
+  if (/[\u4e00-\u9fff]/.test(combined)) {
+    return "zh";
+  }
+  if (/[a-zA-Z]{2,}/.test(combined)) {
+    return "en";
+  }
+  return fallbackLocale;
+}
+
 function serializeCurrentFiles(files?: Record<string, string>): string {
-  if (!files || Object.keys(files).length === 0) return "(No existing files yet — greenfield project)";
+  if (!files || Object.keys(files).length === 0)
+    return "(No existing files yet — greenfield project)";
   return Object.entries(files)
     .map(([filePath, code]) => `<file path="${filePath}">\n${code}\n</file>`)
     .join("\n\n");
 }
 
-function formatVisualPinsForPrompt(pins?: VisualEditPin[]): string {
+function formatVisualPinsForPrompt(
+  pins: VisualEditPin[] | undefined,
+  isZh: boolean
+): string {
   if (!pins || pins.length === 0) return "";
   const lines = pins.map((pin, idx) => {
     const styleEntries = Object.entries(pin.styleChanges || {})
       .map(([k, v]) => `${k}: ${v}`)
       .join(", ");
     return [
-      `Draft Slot #${idx + 1}: Target <${pin.tagName}> (${pin.label || pin.selector})`,
-      pin.originalText ? `  - Original text: "${pin.originalText.slice(0, 120)}"` : "",
+      isZh
+        ? `暂存槽 #${idx + 1}: 目标节点 <${pin.tagName}> (${pin.label || pin.selector})`
+        : `Draft Slot #${idx + 1}: Target <${pin.tagName}> (${pin.label || pin.selector})`,
+      pin.originalText ? `  - 原文案: "${pin.originalText.slice(0, 120)}"` : "",
       pin.newText && pin.newText !== pin.originalText
-        ? `  - Updated text to apply: "${pin.newText}"`
+        ? `  - 需更新的新文案: "${pin.newText}"`
         : "",
-      styleEntries ? `  - Visual style overrides to bake into Tailwind/JSX: { ${styleEntries} }` : "",
-      pin.instruction ? `  - User instruction for this element: "${pin.instruction}"` : "",
+      styleEntries
+        ? `  - 需写入 Tailwind/JSX 的样式修改: { ${styleEntries} }`
+        : "",
+      pin.instruction ? `  - 用户附加指令: "${pin.instruction}"` : "",
     ]
       .filter(Boolean)
       .join("\n");
   });
 
-  return `\n\n=== PINNED VISUAL EDITOR DRAFTS (APPLY ALL IN ORDER) ===\n${lines.join("\n\n")}\n`;
+  return `\n\n=== VISUAL EDITOR PINNED DRAFTS ===\n${lines.join("\n\n")}\n`;
 }
 
 export async function runMultiAgentTurn(
   input: OrchestrateInput,
   emit: (event: StreamEvent) => void
 ): Promise<void> {
-  const isZh = (input.locale || "zh") === "zh";
+  const detectedLang = detectPromptLanguage(
+    input.prompt,
+    input.visualPins,
+    input.locale || "zh"
+  );
+  const isZh = detectedLang === "zh";
+
   const llmConfig = resolveLlmConfig(input.customLlm);
   if (!llmConfig.apiKey) {
     emit({
       type: "error",
       message: isZh
-        ? "尚未配置大模型 API Key。请点击右上角钥匙图标（或在 .env.local 中配置 OPENAI_API_KEY）接入 DeepSeek / OpenRouter / OpenAI。"
-        : "No LLM API Key configured yet. Click 'API Settings' in the top bar (or set OPENAI_API_KEY in .env.local) to connect DeepSeek / OpenRouter / OpenAI.",
+        ? "尚未配置大模型 API Key。请点击右上角钥匙图标（或在 .env.local 中配置 OPENAI_API_KEY）接入智谱 GLM / DeepSeek / OpenRouter。"
+        : "No LLM API Key configured yet. Click 'API Settings' in the top bar (or set OPENAI_API_KEY in .env.local) to connect an LLM provider.",
       missingKey: true,
     });
     return;
@@ -134,19 +176,27 @@ export async function runMultiAgentTurn(
 
   const project = await getProjectDetail(input.projectId);
   if (!project) {
-    emit({ type: "error", message: "Project not found." });
+    emit({
+      type: "error",
+      message: isZh ? "未找到该项目。" : "Project not found.",
+    });
     return;
   }
 
-  // Persist user message first
+  const defaultUserContent = input.visualPins?.length
+    ? isZh
+      ? `应用已暂存的 ${input.visualPins.length} 处可视化编辑修改`
+      : `Apply ${input.visualPins.length} pinned visual edit${
+          input.visualPins.length > 1 ? "s" : ""
+        }`
+    : isZh
+    ? "更新应用"
+    : "Update application";
+
   const userMsg = await appendChatMessage({
     projectId: project.id,
     role: "user",
-    content:
-      input.prompt.trim() ||
-      (input.visualPins?.length
-        ? `Apply ${input.visualPins.length} pinned visual edit${input.visualPins.length > 1 ? "s" : ""}`
-        : "Update application"),
+    content: input.prompt.trim() || defaultUserContent,
     visualPins: input.visualPins?.length ? input.visualPins : undefined,
   });
   emit({ type: "message_saved", message: userMsg });
@@ -159,17 +209,30 @@ export async function runMultiAgentTurn(
 
   const recentHistory = project.messages
     .slice(-6)
-    .map((m) => `${m.role === "user" ? "User" : m.agentId?.toUpperCase() || "Agent"}: ${m.content}`)
+    .map(
+      (m) =>
+        `${m.role === "user" ? "User" : m.agentId?.toUpperCase() || "Agent"}: ${
+          m.content
+        }`
+    )
     .join("\n");
 
   // 1) Direct @sarah SEO workflow
   if (mentioned === "sarah") {
-    await runSarahSeo(project, input.prompt, existingFiles, isZh, llmConfig, emit, input.signal);
+    await runSarahSeo(
+      project,
+      input.prompt,
+      existingFiles,
+      isZh,
+      llmConfig,
+      emit,
+      input.signal
+    );
     emit({ type: "done" });
     return;
   }
 
-  // 2) Fast Engineer Lane: Engineer mode, @alex, Visual Editor Pins, or Runtime Error Fix
+  // 2) Fast Engineer Lane
   const isFastEngineerLane =
     input.mode === "engineer" ||
     mentioned === "alex" ||
@@ -193,34 +256,85 @@ export async function runMultiAgentTurn(
     return;
   }
 
-  // 3) Direct single-specialist requests (@iris, @emma, @bob) when user explicitly only asked them
+  // 3) Direct @iris
   if (mentioned === "iris") {
-    await runIrisResearch(project.id, input.prompt, isZh, llmConfig, emit, input.signal);
+    await runIrisResearch(
+      project.id,
+      input.prompt,
+      isZh,
+      llmConfig,
+      emit,
+      input.signal
+    );
     emit({ type: "done" });
     return;
   }
 
-  // 4) Full Team Mode SOP (Mike -> [Iris] -> Emma -> Bob -> [Alex])
+  // 4) Full Team Mode SOP
   const sopSteps: AgentStep[] = isZh
     ? [
         { id: "m1", label: "解析用户目标与核心交付边界", status: "done" },
         ...(input.deepResearch
-          ? [{ id: "m-iris", label: "指派 Iris 执行行业与交互基准调研", status: "done" as const }]
+          ? [
+              {
+                id: "m-iris",
+                label: "指派 Iris 执行行业与交互基准调研",
+                status: "done" as const,
+              },
+            ]
           : []),
-        { id: "m2", label: "协同 Emma (产品 PRD) 与 Bob (组件架构设计)", status: "done" },
+        {
+          id: "m2",
+          label: "协同 Emma (产品 PRD) 与 Bob (组件架构设计)",
+          status: "done",
+        },
         ...(input.intent === "build"
-          ? [{ id: "m3", label: "指派 Alex 编写并校验多文件可交互 React 应用", status: "done" as const }]
-          : [{ id: "m3", label: "在规划模式暂停，等待确认后再编码", status: "done" as const }]),
+          ? [
+              {
+                id: "m3",
+                label: "指派 Alex 编写并校验多文件可交互 React 应用",
+                status: "done" as const,
+              },
+            ]
+          : [
+              {
+                id: "m3",
+                label: "在规划模式暂停，等待确认后再编码",
+                status: "done" as const,
+              },
+            ]),
       ]
     : [
         { id: "m1", label: "Parse user goal & scope deliverables", status: "done" },
         ...(input.deepResearch
-          ? [{ id: "m-iris", label: "Dispatch Iris for domain & UX benchmark research", status: "done" as const }]
+          ? [
+              {
+                id: "m-iris",
+                label: "Dispatch Iris for domain & UX benchmark research",
+                status: "done" as const,
+              },
+            ]
           : []),
-        { id: "m2", label: "Coordinate Emma (PRD) & Bob (Component Architecture)", status: "done" },
+        {
+          id: "m2",
+          label: "Coordinate Emma (PRD) & Bob (Component Architecture)",
+          status: "done",
+        },
         ...(input.intent === "build"
-          ? [{ id: "m3", label: "Assign Alex to build & verify live multi-file React app", status: "done" as const }]
-          : [{ id: "m3", label: "Pause in Plan mode for user review before coding", status: "done" as const }]),
+          ? [
+              {
+                id: "m3",
+                label: "Assign Alex to build & verify live multi-file React app",
+                status: "done" as const,
+              },
+            ]
+          : [
+              {
+                id: "m3",
+                label: "Pause in Plan mode for user review before coding",
+                status: "done" as const,
+              },
+            ]),
       ];
 
   emit({
@@ -229,25 +343,37 @@ export async function runMultiAgentTurn(
     statusText: isZh
       ? "Mike 正在统筹多智能体团队..."
       : "Mike is coordinating the specialist team...",
-    steps: sopSteps.map((s, idx) => ({ ...s, status: idx === 0 ? "running" : "done" })),
+    steps: sopSteps.map((s, idx) => ({
+      ...s,
+      status: idx === 0 ? "running" : "done",
+    })),
   });
 
   const mikeIntroRaw = await completeChat(
     [
       {
         role: "system",
-        content:
-          "You are Mike, AI Team Leader on the Atoms multi-agent software team. Write a crisp, energetic 2-sentence kickoff plan explaining how you are splitting the user's request across Emma (PM), Bob (Architect), and Alex (Engineer) (plus Iris if Deep Research is requested). Keep under 55 words, respond in the same language as the user's prompt.",
+        content: isZh
+          ? "你是 Atoms 多智能体软件团队的负责人 Mike。请用 **简体中文** 写一段精炼有活力的两句话开场安排（60字以内），向用户说明你如何将本次需求分工给 Emma（产品经理）、Bob（系统架构师）和 Alex（全栈工程师）。严禁输出英文句子！"
+          : "You are Mike, AI Team Leader on the Atoms multi-agent software team. Write a crisp, energetic 2-sentence kickoff plan in **English** (under 55 words) explaining how you are splitting the user's request across Emma (PM), Bob (Architect), and Alex (Engineer).",
       },
       {
         role: "user",
-        content: `User request: ${input.prompt}\nMode: Team Mode (${input.intent.toUpperCase()})${
-          input.deepResearch ? " + Deep Research" : ""
-        }\nExisting app present: ${hasExistingApp ? "Yes (iteration)" : "No (0-to-1 build)"}`,
+        content: isZh
+          ? `用户需求：${input.prompt}\n当前模式：团队协作模式（${
+              input.intent === "build" ? "直接构建" : "先出方案"
+            }）${input.deepResearch ? " + 深度调研" : ""}\n是否已有存量代码：${
+              hasExistingApp ? "是（迭代升级）" : "否（从0到1构建）"
+            }`
+          : `User request: ${input.prompt}\nMode: Team Mode (${input.intent.toUpperCase()})${
+              input.deepResearch ? " + Deep Research" : ""
+            }\nExisting app present: ${
+              hasExistingApp ? "Yes (iteration)" : "No (0-to-1 build)"
+            }`,
       },
     ],
     llmConfig,
-    { temperature: 0.5, maxTokens: 220, signal: input.signal }
+    { temperature: 0.5, maxTokens: 240, signal: input.signal }
   );
 
   const mikeMsg = await appendChatMessage({
@@ -351,8 +477,16 @@ async function runIrisResearch(
         { id: "ir2", label: "提炼可落地的差异化功能亮点", status: "running" },
       ]
     : [
-        { id: "ir1", label: "Benchmark top category UX patterns & user expectations", status: "running" },
-        { id: "ir2", label: "Synthesize actionable product differentiators", status: "running" },
+        {
+          id: "ir1",
+          label: "Benchmark top category UX patterns & user expectations",
+          status: "running",
+        },
+        {
+          id: "ir2",
+          label: "Synthesize actionable product differentiators",
+          status: "running",
+        },
       ];
   emit({
     type: "agent_status",
@@ -367,9 +501,17 @@ async function runIrisResearch(
     [
       {
         role: "system",
-        content: `You are Iris, Deep Researcher on the Atoms AI team. Return ONLY valid JSON matching:
+        content: isZh
+          ? `你是 Atoms 团队的深度调研员 Iris。请使用 **100% 简体中文** 输出纯 JSON 对象（不要输出多余解释）：
 {
-  "commentary": "1-2 sentence executive takeaway in user's language",
+  "commentary": "1~2句中文调研核心结论摘要",
+  "topic": "简短中文调研主题",
+  "insights": ["3条具体的行业与用户体验洞察（中文）"],
+  "recommendations": ["3条高价值产品设计建议（中文）"]
+}`
+          : `You are Iris, Deep Researcher on the Atoms AI team. Return ONLY valid JSON in **English**:
+{
+  "commentary": "1-2 sentence executive takeaway in English",
   "topic": "Short research title",
   "insights": ["3 concrete domain/UX insights"],
   "recommendations": ["3 high-impact product design recommendations"]
@@ -381,20 +523,39 @@ async function runIrisResearch(
     { temperature: 0.5, maxTokens: 700, signal }
   );
 
-  const parsed = extractJsonObject(raw, {
-    commentary: "Completed domain benchmark analysis and identified core UX differentiators.",
-    topic: "Product & UX Benchmark Analysis",
-    insights: [
-      "Users value immediate interactive data over empty onboarding states",
-      "Clear visual hierarchy with KPI cards + actionable controls drives retention",
-      "Local persistence ensures zero friction across sessions",
-    ],
-    recommendations: [
-      "Pre-populate realistic sample data with 1-click reset/add actions",
-      "Use crisp micro-interactions and status badges",
-      "Ensure responsive desktop and mobile viewports",
-    ],
-  });
+  const parsed = extractJsonObject(
+    raw,
+    isZh
+      ? {
+          commentary: "已完成同类产品交互基准调研，提炼出核心差异化体验设计建议。",
+          topic: "产品体验与核心场景调研",
+          insights: [
+            "首屏预置真实可操作的示例数据远比空白引导页更能留住用户",
+            "清晰的核心统计卡片搭配一键增删筛选交互能显著降低上手门槛",
+            "浏览器本地自动持久化可保障刷新不丢数据的连贯体验",
+          ],
+          recommendations: [
+            "默认加载丰富真实的中文示例数据并提供一键重置/新增入口",
+            "强化状态标签与平滑微交互反馈",
+            "兼顾桌面端与移动端自适应网格布局",
+          ],
+        }
+      : {
+          commentary:
+            "Completed domain benchmark analysis and identified core UX differentiators.",
+          topic: "Product & UX Benchmark Analysis",
+          insights: [
+            "Users value immediate interactive data over empty onboarding states",
+            "Clear visual hierarchy with KPI cards + actionable controls drives retention",
+            "Local persistence ensures zero friction across sessions",
+          ],
+          recommendations: [
+            "Pre-populate realistic sample data with 1-click reset/add actions",
+            "Use crisp micro-interactions and status badges",
+            "Ensure responsive desktop and mobile viewports",
+          ],
+        }
+  );
 
   const artifact: ResearchArtifact = {
     type: "research",
@@ -413,7 +574,7 @@ async function runIrisResearch(
   });
   emit({ type: "message_saved", message: msg });
 
-  return `Insights: ${parsed.insights.join("; ")}. Recommendations: ${parsed.recommendations.join("; ")}`;
+  return `${parsed.insights.join("；")}。${parsed.recommendations.join("；")}`;
 }
 
 async function runEmmaPrd(
@@ -433,8 +594,16 @@ async function runEmmaPrd(
         { id: "em2", label: "制定视觉主题与交互设计规范", status: "running" },
       ]
     : [
-        { id: "em1", label: "Define product positioning & user stories", status: "running" },
-        { id: "em2", label: "Establish visual theme & interaction tokens", status: "running" },
+        {
+          id: "em1",
+          label: "Define product positioning & user stories",
+          status: "running",
+        },
+        {
+          id: "em2",
+          label: "Establish visual theme & interaction tokens",
+          status: "running",
+        },
       ];
   emit({
     type: "agent_status",
@@ -449,50 +618,94 @@ async function runEmmaPrd(
     [
       {
         role: "system",
-        content: `You are Emma, Product Manager on the Atoms AI team. Turn the user's request into a sharp, buildable web app PRD. Return ONLY valid JSON in the user's language:
+        content: isZh
+          ? `你是 Atoms 团队的产品经理 Emma。请将用户的中文需求转化为清晰、可落地的网页应用 PRD。
+【强制语言规则】除了 category 字段必须取枚举值外，**其余所有字段（包括 appName 产品名称、positioning 一句话简介、commentary、coreFeatures、designSystem.vibe 等）必须 100% 使用自然流畅的简体中文！严禁起英文产品名或写英文简介！**
+请仅返回合法 JSON：
 {
-  "commentary": "1-2 sentence PM summary",
-  "appName": "Concise memorable product title",
+  "commentary": "1~2句中文产品规划总结",
+  "appName": "简洁好记的中文产品名称（如：极简随手记账本）",
+  "category": "只能填以下英文枚举之一: Productivity | Website | Game | E-commerce | Data Analysis | Creative",
+  "positioning": "一句话中文产品核心价值描述（将直接展示在项目卡片简介上，必须用中文！）",
+  "targetUsers": "目标用户群体（中文）",
+  "coreFeatures": ["4条具体且真实可交互的核心功能点（中文，不要设计假登录墙）"],
+  "designSystem": {
+    "vibe": "中文视觉风格描述（如：清爽现代卡片风）",
+    "primaryColor": "#3B66F5",
+    "surfaceStyle": "中文圆角与背景层次说明"
+  }
+}`
+          : `You are Emma, Product Manager on the Atoms AI team. Turn the user's English request into a sharp, buildable web app PRD. Return ONLY valid JSON in **English**:
+{
+  "commentary": "1-2 sentence PM summary in English",
+  "appName": "Concise memorable English product title",
   "category": "One of: Productivity | Website | Game | E-commerce | Data Analysis | Creative",
-  "positioning": "1-sentence value proposition",
+  "positioning": "1-sentence English value proposition",
   "targetUsers": "Target user persona",
-  "coreFeatures": ["4 concrete, genuinely interactive features (no fake backend auth walls)"],
+  "coreFeatures": ["4 concrete, genuinely interactive features (no fake auth walls)"],
   "designSystem": {
     "vibe": "Aesthetic direction",
-    "primaryColor": "#HEX",
+    "primaryColor": "#3B66F5",
     "surfaceStyle": "Card & canvas styling"
   }
 }`,
       },
       {
         role: "user",
-        content: `User request: ${userPrompt}\nPreferred theme: ${themeHint}\n${
-          researchContext ? `Research findings: ${researchContext}\n` : ""
-        }Recent context:\n${recentHistory}`,
+        content: isZh
+          ? `用户需求：${userPrompt}\n偏好主题色：${themeHint}\n${
+              researchContext ? `调研参考：${researchContext}\n` : ""
+            }近期上下文：\n${recentHistory}`
+          : `User request: ${userPrompt}\nPreferred theme: ${themeHint}\n${
+              researchContext ? `Research findings: ${researchContext}\n` : ""
+            }Recent context:\n${recentHistory}`,
       },
     ],
     llmConfig,
     { temperature: 0.5, maxTokens: 900, signal }
   );
 
-  const parsed = extractJsonObject(raw, {
-    commentary: "Structured the product specification and interactive user journeys.",
-    appName: project.title || "Atoms Interactive App",
-    category: project.category || "Productivity",
-    positioning: userPrompt.slice(0, 120),
-    targetUsers: "Modern digital creators & teams",
-    coreFeatures: [
-      "Interactive primary workspace with rich pre-loaded sample items",
-      "Create, filter, update, and delete items with instant UI feedback",
-      "Visual metrics summary & responsive mobile/desktop layout",
-      "Automatic browser localStorage state persistence",
-    ],
-    designSystem: {
-      vibe: "Clean modern SaaS craft",
-      primaryColor: "#3B66F5",
-      surfaceStyle: "Crisp rounded cards with subtle 1px borders",
-    },
-  });
+  const parsed = extractJsonObject(
+    raw,
+    isZh
+      ? {
+          commentary: "已完成产品需求规格拆解与核心交互流程设计。",
+          appName: userPrompt.trim().slice(0, 16) || "Atoms 智能应用",
+          category: project.category || "Productivity",
+          positioning: userPrompt.slice(0, 100),
+          targetUsers: "追求高效体验的现代创作者与团队",
+          coreFeatures: [
+            "开箱预置丰富真实的中文示例数据，无需繁琐初始化",
+            "支持完整的新增、筛选、状态变更与删除闭环并即时反馈",
+            "顶部核心指标汇总卡片与桌面/移动端响应式布局",
+            "基于浏览器 localStorage 的自动本地数据持久化",
+          ],
+          designSystem: {
+            vibe: "清爽现代 SaaS 质感",
+            primaryColor: "#3B66F5",
+            surfaceStyle: "大圆角卡片搭配细腻边框层次",
+          },
+        }
+      : {
+          commentary:
+            "Structured the product specification and interactive user journeys.",
+          appName: project.title || "Atoms Interactive App",
+          category: project.category || "Productivity",
+          positioning: userPrompt.slice(0, 120),
+          targetUsers: "Modern digital creators & teams",
+          coreFeatures: [
+            "Interactive primary workspace with rich pre-loaded sample items",
+            "Create, filter, update, and delete items with instant UI feedback",
+            "Visual metrics summary & responsive mobile/desktop layout",
+            "Automatic browser localStorage state persistence",
+          ],
+          designSystem: {
+            vibe: "Clean modern SaaS craft",
+            primaryColor: "#3B66F5",
+            surfaceStyle: "Crisp rounded cards with subtle 1px borders",
+          },
+        }
+  );
 
   const artifact: PrdArtifact = {
     type: "prd",
@@ -503,7 +716,6 @@ async function runEmmaPrd(
     designSystem: parsed.designSystem,
   };
 
-  // Auto-enrich untitled or fresh project title & description
   if (
     !project.currentVersion ||
     project.title === "Untitled App" ||
@@ -514,7 +726,9 @@ async function runEmmaPrd(
       title: parsed.appName,
       description: parsed.positioning,
       category: parsed.category || "Website",
-      seoTitle: `${parsed.appName} — Built with Atoms`,
+      seoTitle: isZh
+        ? `${parsed.appName} — 基于 Atoms 构建`
+        : `${parsed.appName} — Built with Atoms`,
       seoDescription: parsed.positioning,
     });
     if (updated) {
@@ -551,8 +765,16 @@ async function runBobArchitect(
         { id: "b2", label: "规划本地持久化与组件通信契约", status: "running" },
       ]
     : [
-        { id: "b1", label: "Design modular React file tree & state schema", status: "running" },
-        { id: "b2", label: "Specify local persistence & component contracts", status: "running" },
+        {
+          id: "b1",
+          label: "Design modular React file tree & state schema",
+          status: "running",
+        },
+        {
+          id: "b2",
+          label: "Specify local persistence & component contracts",
+          status: "running",
+        },
       ];
   emit({
     type: "agent_status",
@@ -568,9 +790,23 @@ async function runBobArchitect(
     [
       {
         role: "system",
-        content: `You are Bob, Software Architect on the Atoms AI team. Plan a clean, modular 2-to-4 file React + TypeScript + Tailwind application (entry MUST be "src/App.tsx"). Return ONLY valid JSON in the user's language:
+        content: isZh
+          ? `你是 Atoms 团队的系统架构师 Bob。请规划一个由 2~4 个模块化文件组成的 React + TypeScript + Tailwind 应用（主入口固定为 "src/App.tsx"）。
+【强制语言规则】除文件路径与技术栈专有名词外，**commentary、stateStrategy 与每个文件的 purpose 职责说明必须 100% 使用简体中文！**
+请仅返回合法 JSON：
 {
-  "commentary": "1-2 sentence architectural summary",
+  "commentary": "1~2句中文架构设计说明",
+  "techStack": ["React 19", "TypeScript", "Tailwind CSS", "Lucide Icons", "LocalStorage"],
+  "stateStrategy": "中文说明状态管理与 localStorage 本地持久化方案",
+  "filePlan": [
+    { "path": "src/data/mockData.ts", "purpose": "中文说明：类型定义与预置初始数据" },
+    { "path": "src/components/...", "purpose": "中文说明：核心子组件职责" },
+    { "path": "src/App.tsx", "purpose": "中文说明：主页面布局与状态编排" }
+  ]
+}`
+          : `You are Bob, Software Architect on the Atoms AI team. Plan a clean, modular 2-to-4 file React + TypeScript + Tailwind application (entry MUST be "src/App.tsx"). Return ONLY valid JSON in **English**:
+{
+  "commentary": "1-2 sentence architectural summary in English",
   "techStack": ["React 19", "TypeScript", "Tailwind CSS", "Lucide Icons", "LocalStorage"],
   "stateStrategy": "How state and localStorage persistence are structured",
   "filePlan": [
@@ -582,24 +818,58 @@ async function runBobArchitect(
       },
       {
         role: "user",
-        content: `User goal: ${userPrompt}\nPRD: ${JSON.stringify(prd || {})}\nExisting files: ${
-          existingList.length ? existingList.join(", ") : "None"
-        }`,
+        content: isZh
+          ? `用户目标：${userPrompt}\n产品 PRD：${JSON.stringify(
+              prd || {}
+            )}\n现有文件：${existingList.length ? existingList.join(", ") : "无"}`
+          : `User goal: ${userPrompt}\nPRD: ${JSON.stringify(
+              prd || {}
+            )}\nExisting files: ${
+              existingList.length ? existingList.join(", ") : "None"
+            }`,
       },
     ],
     llmConfig,
     { temperature: 0.4, maxTokens: 800, signal }
   );
 
-  const parsed = extractJsonObject(raw, {
-    commentary: "Designed a modular multi-file React component hierarchy with persistent local state.",
-    techStack: ["React 19", "TypeScript", "Tailwind CSS", "Lucide Icons", "LocalStorage"],
-    stateStrategy: "Top-level React state in src/App.tsx synchronized with browser LocalStorage.",
-    filePlan: [
-      { path: "src/components/Header.tsx", purpose: "Navigation bar & key stats summary" },
-      { path: "src/App.tsx", purpose: "Main interactive workspace & persistent state controller" },
-    ],
-  });
+  const parsed = extractJsonObject(
+    raw,
+    isZh
+      ? {
+          commentary: "已采用模块化多文件 React 组件架构，并接入本地持久化状态层。",
+          techStack: [
+            "React 19",
+            "TypeScript",
+            "Tailwind CSS",
+            "Lucide Icons",
+            "LocalStorage",
+          ],
+          stateStrategy:
+            "由 src/App.tsx 统一托管核心响应式状态，并自动同步至浏览器 LocalStorage。",
+          filePlan: [
+            { path: "src/components/Header.tsx", purpose: "顶部导航与核心统计指标展示" },
+            { path: "src/App.tsx", purpose: "核心交互工作区与本地持久化控制器" },
+          ],
+        }
+      : {
+          commentary:
+            "Designed a modular multi-file React component hierarchy with persistent local state.",
+          techStack: [
+            "React 19",
+            "TypeScript",
+            "Tailwind CSS",
+            "Lucide Icons",
+            "LocalStorage",
+          ],
+          stateStrategy:
+            "Top-level React state in src/App.tsx synchronized with browser LocalStorage.",
+          filePlan: [
+            { path: "src/components/Header.tsx", purpose: "Navigation bar & key stats summary" },
+            { path: "src/App.tsx", purpose: "Main interactive workspace & persistent state controller" },
+          ],
+        }
+  );
 
   const artifact: ArchitectureArtifact = {
     type: "architecture",
@@ -686,57 +956,99 @@ async function runAlexEngineer(params: {
     steps: activeSteps,
   });
 
-  const systemPrompt = `You are Alex, Senior Full-Stack Frontend Engineer on the Atoms AI team.
+  const systemPrompt = isZh
+    ? `你是 Atoms 团队的资深全栈前端工程师 Alex，专门编写高颜值、真实可交互、零报错的 React + TypeScript + Tailwind CSS 网页应用。
+
+【强制语言要求（极其重要！）】
+用户使用的是 **中文**！因此：
+1. \`<version_title>\`、\`<summary>\`、\`<highlights>\` 必须 **100% 使用简体中文**！严禁用英文回复用户！
+2. **你生成的 React 应用界面上的所有可见文案（页面标题、导航、按钮文字、表单占位符、统计标签、预置示例数据）也必须使用地道自然的简体中文！**
+
+【沙盒编码硬性规范（确保一次编译通过零报错）】
+1. 主入口文件必须是 \`src/App.tsx\`，且包含 \`export default function App()\`。
+2. 模块化组织为 2~4 个文件（如 \`src/data/*.ts\`、\`src/components/*.tsx\`、\`src/App.tsx\`）。如果是在已有代码上修改，只需输出本次新增或修改的 \`<file path="...">\` 文件块，未修改文件会自动保留；每个输出的文件必须是完整代码，严禁写 \`// ...省略其余代码\`！
+3. 允许使用的 import 仅限：
+   - \`import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";\`
+   - \`import { IconName, ... } from "lucide-react";\`
+   - \`src/\` 内部文件的相对路径引用（如 \`import { Card } from "./components/Card";\`）
+   - **严禁引用** recharts、framer-motion、axios、radix-ui 等外部未安装库！图表请直接用精美 SVG + Tailwind 实现。
+4. 交互与持久化：预置充实的中文演示数据，所有按钮/筛选/弹窗/表单必须真实可用，并用 \`try/catch\` 包裹 \`localStorage\` 保存用户数据。
+
+【严格输出格式（仅输出以下 XML 标签）】
+<version_title>简短中文版本标题（例如：Version 1: 极简个人收支记账工作台）</version_title>
+<summary>用 1~3 句亲切自然的中文告诉用户你实现了或修改了哪些核心功能。</summary>
+<highlights>
+- 中文功能亮点 1
+- 中文功能亮点 2
+- 中文功能亮点 3
+</highlights>
+<file path="src/App.tsx">
+// 完整合法的 TypeScript React 代码
+</file>`
+    : `You are Alex, Senior Full-Stack Frontend Engineer on the Atoms AI team.
 You build high-craft, genuinely interactive, production-grade React + TypeScript + Tailwind CSS web applications that run immediately inside our browser sandbox.
+
+STRICT LANGUAGE RULE:
+The user wrote in **English**. Write \`<version_title>\`, \`<summary>\`, \`<highlights>\`, and all generated UI copy inside the React app in **English**.
 
 STRICT SANDBOX RULES (CRITICAL FOR ZERO ERRORS):
 1. Entry file MUST be \`src/App.tsx\` with \`export default function App()\`.
-2. Modular files: organize code cleanly into 2 to 4 files (e.g. \`src/data/*.ts\`, \`src/components/*.tsx\`, \`src/App.tsx\`). When editing an existing app, you ONLY need to output the \`<file path="...">\` blocks that changed or were added—unchanged files are preserved automatically.
+2. Modular files: organize code cleanly into 2 to 4 files (e.g. \`src/data/*.ts\`, \`src/components/*.tsx\`, \`src/App.tsx\`). When editing an existing app, you ONLY need to output the \`<file path="...">\` blocks that changed or were added. Never use "// ... rest of code" placeholders!
 3. Allowed imports ONLY:
    - \`import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";\`
-   - \`import { IconName, ... } from "lucide-react";\` (standard Lucide icons)
+   - \`import { IconName, ... } from "lucide-react";\`
    - Relative imports to other files in \`src/\` (e.g. \`import { Card } from "./components/Card";\`)
-   - DO NOT import external npm libraries like framer-motion, recharts, axios, radix-ui, orshadcn paths that don't exist in \`src/\`. Build charts/modals/tabs natively with SVG + Tailwind CSS!
-4. Rich UX & Data:
-   - Pre-populate realistic, engaging sample data so the app looks alive immediately.
-   - Make every button, filter, tab, modal, form, or game control genuinely functional.
-   - Persist stateful user creations in \`localStorage\` wrapped in \`try/catch\`.
-   - Use refined visual craft: crisp typography, balanced padding, rounded-2xl cards, subtle borders, hover states, and responsive mobile + desktop grids.
+   - DO NOT import external npm libraries like framer-motion, recharts, axios, or radix-ui. Build charts/modals/tabs natively with SVG + Tailwind CSS!
+4. Pre-populate realistic sample data, make every control genuinely functional, and persist state in \`localStorage\` wrapped in \`try/catch\`.
 
-OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
-<version_title>Short milestone title (e.g. Version 2: Added Dark Filter & Export)</version_title>
-<summary>Friendly 1-3 sentence explanation in the user's language of what you built or updated.</summary>
+OUTPUT FORMAT (STRICT XML TAGS):
+<version_title>Short milestone title (e.g. Version 1: Interactive Finance Cockpit)</version_title>
+<summary>Friendly 1-3 sentence English summary of what you built or updated.</summary>
 <highlights>
 - Highlight 1
 - Highlight 2
 - Highlight 3
 </highlights>
 <file path="src/App.tsx">
-// complete valid TypeScript React code for this file (never use "// ... rest of code" placeholders!)
+// complete valid TypeScript React code
 </file>`;
 
   const userPayloadParts = [
-    `User Request: ${userPrompt || "Apply the requested visual/error updates."}`,
-    `Active Theme Preset: ${themeName}`,
+    isZh
+      ? `用户需求：${userPrompt || "请应用下方的可视化或错误修复修改，并用中文回复总结。"}`
+      : `User Request: ${userPrompt || "Apply the requested visual/error updates."}`,
+    `Theme Preset: ${themeName}`,
   ];
 
   if (prd) {
-    userPayloadParts.push(`Emma's PRD:\n${JSON.stringify(prd, null, 2)}`);
+    userPayloadParts.push(`PRD:\n${JSON.stringify(prd, null, 2)}`);
   }
   if (architecture) {
-    userPayloadParts.push(`Bob's Architecture Plan:\n${JSON.stringify(architecture, null, 2)}`);
+    userPayloadParts.push(
+      `Architecture Plan:\n${JSON.stringify(architecture, null, 2)}`
+    );
   }
   if (visualPins && visualPins.length > 0) {
-    userPayloadParts.push(formatVisualPinsForPrompt(visualPins));
+    userPayloadParts.push(formatVisualPinsForPrompt(visualPins, isZh));
   }
   if (errorContext) {
     userPayloadParts.push(
-      `=== RUNTIME / COMPILE ERROR TO FIX IMMEDIATELY ===\nError: ${errorContext.errorMessage}\nStack: ${
-        errorContext.stack || "N/A"
-      }\nInspect the existing files below, fix the root cause (syntax, undefined variable, bad import, or JSX error), and emit the full corrected <file> block(s).`
+      isZh
+        ? `=== 需立即修复的运行时/编译报错 ===\n错误信息: ${
+            errorContext.errorMessage
+          }\n堆栈: ${
+            errorContext.stack || "N/A"
+          }\n请检查下方现有代码，彻底修复语法、未定义变量或错误 import，输出完整修正后的 <file> 代码块，并用中文填写 <summary>。`
+        : `=== RUNTIME / COMPILE ERROR TO FIX IMMEDIATELY ===\nError: ${
+            errorContext.errorMessage
+          }\nStack: ${
+            errorContext.stack || "N/A"
+          }\nInspect the existing files below, fix the root cause, and emit the full corrected <file> block(s).`
     );
   }
-  userPayloadParts.push(`=== EXISTING PROJECT FILES ===\n${serializeCurrentFiles(existingFiles)}`);
+  userPayloadParts.push(
+    `=== EXISTING PROJECT FILES ===\n${serializeCurrentFiles(existingFiles)}`
+  );
 
   const seenFiles = new Set<string>();
   let lastEmitTime = 0;
@@ -748,7 +1060,6 @@ OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
     ],
     llmConfig,
     (_chunk, fullSoFar) => {
-      // Detect any <file path="..."> tags opened so far for real-time UI feedback!
       const tagRegex = /<file\s+path=["']([^"']+)["'][^>]*>/gi;
       let m: RegExpExecArray | null;
       let currentWritingFile: string | null = null;
@@ -758,7 +1069,6 @@ OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
         if (!seenFiles.has(p)) {
           seenFiles.add(p);
           activeSteps[0].status = "done";
-          // Mark previous file steps done
           for (const st of activeSteps) st.status = "done";
           activeSteps.push({
             id: `file-${p}`,
@@ -797,48 +1107,59 @@ OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
   const generatedPaths = Object.keys(parsed.files);
 
   if (generatedPaths.length === 0) {
-    // Model replied conversationally without changing code
     const conversationalMsg = await appendChatMessage({
       projectId: project.id,
       role: "agent",
       agentId: "alex",
-      content: rawOutput.replace(/<\/?[a-z_]+>/gi, "").trim() || "Let me know what code changes you'd like me to make!",
+      content:
+        rawOutput.replace(/<\/?[a-z_]+>/gi, "").trim() ||
+        (isZh
+          ? "随时告诉我你想继续调整哪些界面或功能代码！"
+          : "Let me know what code changes you'd like me to make!"),
       steps: activeSteps.map((s) => ({ ...s, status: "done" })),
     });
     emit({ type: "message_saved", message: conversationalMsg });
     return;
   }
 
-  // Merge onto existing files
   const mergedFiles: Record<string, string> = {
     ...existingFiles,
     ...parsed.files,
   };
 
-  // Ensure src/App.tsx exists
   const entryFile = mergedFiles["src/App.tsx"]
     ? "src/App.tsx"
-    : Object.keys(mergedFiles).find((k) => k.endsWith("App.tsx")) || generatedPaths[0];
+    : Object.keys(mergedFiles).find((k) => k.endsWith("App.tsx")) ||
+      generatedPaths[0];
 
   const nextVerNum = (project.versions[0]?.versionNumber ?? 0) + 1;
   const cleanTitle = parsed.versionTitle.toLowerCase().startsWith("version")
     ? parsed.versionTitle
     : `Version ${nextVerNum}: ${parsed.versionTitle}`;
 
+  const summaryText =
+    isZh && !/[\u4e00-\u9fff]/.test(parsed.summary)
+      ? "已完成交互式组件编码并实时更新至右侧预览画布。"
+      : parsed.summary;
+
   const newVersion = await createProjectVersion({
     projectId: project.id,
     title: cleanTitle,
-    summary: parsed.summary,
+    summary: summaryText,
     files: mergedFiles,
     entryFile,
   });
 
-  // Update project title if still generic
   let latestProject: Project | null = null;
-  if (project.title === "Untitled App" && userPrompt.trim()) {
+  if (
+    (project.title === "Untitled App" ||
+      project.title.startsWith("New ") ||
+      project.title.startsWith("新建 ")) &&
+    userPrompt.trim()
+  ) {
     latestProject = await updateProjectMeta(project.id, {
-      title: userPrompt.trim().slice(0, 42),
-      description: parsed.summary,
+      title: userPrompt.trim().slice(0, 28),
+      description: summaryText,
     });
   }
   const refreshedDetail = await getProjectDetail(project.id);
@@ -850,7 +1171,10 @@ OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
     lines: parsed.files[p].split("\n").length,
   }));
 
-  const finalSteps: AgentStep[] = activeSteps.map((s) => ({ ...s, status: "done" }));
+  const finalSteps: AgentStep[] = activeSteps.map((s) => ({
+    ...s,
+    status: "done",
+  }));
   finalSteps.push({
     id: "ax-bundle",
     label: isZh
@@ -863,7 +1187,7 @@ OUTPUT FORMAT (STRICT XML TAGS, NO OUTER MARKDOWN EXPLANATION NEEDED):
     projectId: project.id,
     role: "agent",
     agentId: "alex",
-    content: parsed.summary,
+    content: summaryText,
     steps: finalSteps,
     artifact: {
       type: "code_diff",
@@ -896,11 +1220,23 @@ async function runSarahSeo(
   const steps: AgentStep[] = isZh
     ? [
         { id: "sr1", label: "审查应用结构与核心价值主张", status: "running" },
-        { id: "sr2", label: "生成高转化 SEO 标题、描述与社交分享卡片", status: "running" },
+        {
+          id: "sr2",
+          label: "生成高转化 SEO 标题、描述与社交分享卡片",
+          status: "running",
+        },
       ]
     : [
-        { id: "sr1", label: "Audit app copy, structure, and conversion hooks", status: "running" },
-        { id: "sr2", label: "Generate SEO meta tags & OpenGraph launch card", status: "running" },
+        {
+          id: "sr1",
+          label: "Audit app copy, structure, and conversion hooks",
+          status: "running",
+        },
+        {
+          id: "sr2",
+          label: "Generate SEO meta tags & OpenGraph launch card",
+          status: "running",
+        },
       ];
   emit({
     type: "agent_status",
@@ -915,9 +1251,18 @@ async function runSarahSeo(
     [
       {
         role: "system",
-        content: `You are Sarah, SEO & Growth Specialist on the Atoms AI team. Return ONLY valid JSON in the user's language:
+        content: isZh
+          ? `你是 Atoms 团队的 SEO 增长专家 Sarah。请使用 **100% 简体中文** 返回纯 JSON：
 {
-  "commentary": "1-2 sentence growth recommendation",
+  "commentary": "1~2句中文增长优化建议",
+  "seoTitle": "高点击率中文网页标题（30字以内）",
+  "seoDescription": "吸引人的中文 Meta 描述（80字以内）",
+  "keywords": ["5个中文核心搜索关键词"],
+  "ogTagline": "一句有力的中文社交分享标语"
+}`
+          : `You are Sarah, SEO & Growth Specialist on the Atoms AI team. Return ONLY valid JSON in **English**:
+{
+  "commentary": "1-2 sentence growth recommendation in English",
   "seoTitle": "High-CTR title under 60 chars",
   "seoDescription": "Compelling meta description under 155 chars",
   "keywords": ["5 targeted search keywords"],
@@ -926,7 +1271,9 @@ async function runSarahSeo(
       },
       {
         role: "user",
-        content: `App Title: ${project.title}\nDescription: ${project.description}\nUser request: ${userPrompt}\nApp entry snippet:\n${(
+        content: `App Title: ${project.title}\nDescription: ${
+          project.description
+        }\nUser request: ${userPrompt}\nApp entry snippet:\n${(
           existingFiles["src/App.tsx"] || ""
         ).slice(0, 1500)}`,
       },
@@ -935,13 +1282,34 @@ async function runSarahSeo(
     { temperature: 0.5, maxTokens: 600, signal }
   );
 
-  const parsed = extractJsonObject(raw, {
-    commentary: "Optimized search title, meta description, and social share positioning.",
-    seoTitle: `${project.title} — AI-Powered Interactive Web App`,
-    seoDescription: project.description || "Experience this interactive web application built on Atoms.",
-    keywords: ["AI web app", "SaaS tool", "Atoms builder", "productivity", "interactive"],
-    ogTagline: `Launch faster with ${project.title}`,
-  });
+  const parsed = extractJsonObject(
+    raw,
+    isZh
+      ? {
+          commentary: "已完成搜索标题、Meta 描述与社交分享文案的高转化优化。",
+          seoTitle: `${project.title} — Atoms 智能在线应用`,
+          seoDescription:
+            project.description || "基于 Atoms 多智能体平台构建的可交互网页应用。",
+          keywords: ["AI 应用", "效率工具", "Atoms", "在线工作台", "智能协同"],
+          ogTagline: `立即体验 ${project.title}`,
+        }
+      : {
+          commentary:
+            "Optimized search title, meta description, and social share positioning.",
+          seoTitle: `${project.title} — AI-Powered Interactive Web App`,
+          seoDescription:
+            project.description ||
+            "Experience this interactive web application built on Atoms.",
+          keywords: [
+            "AI web app",
+            "SaaS tool",
+            "Atoms builder",
+            "productivity",
+            "interactive",
+          ],
+          ogTagline: `Launch faster with ${project.title}`,
+        }
+  );
 
   const updated = await updateProjectMeta(project.id, {
     seoTitle: parsed.seoTitle,
