@@ -10,7 +10,7 @@
 - [三、数据库表设计](#三数据库表设计)
 - [四、核心业务流程](#四核心业务流程)
 - [五、核心实现思路与工程攻坚细节](#五核心实现思路与工程攻坚细节)
-- [六、与真 Atoms (`atoms.dev`) 产品的对比与区别](#六与真-atoms-atomsdev-产品的对比与区别)
+- [六、与Atoms (`atoms.dev`) 产品的对比与区别](#六与-atoms-atomsdev-产品的对比与区别)
 - [七、关键工程取舍（Trade-offs）](#七关键工程取舍trade-offs)
 - [八、功能完成度总览](#八功能完成度总览)
 - [九、后续扩展规划与优先级判断](#九后续扩展规划与优先级判断)
@@ -309,11 +309,11 @@ sequenceDiagram
 
 ---
 
-## 六、与真 Atoms (`atoms.dev`) 产品的对比与区别
+## 六、与Atoms (`atoms.dev`) 产品的对比与区别
 
-在研读 `atoms.dev` 线上产品与官方文档的基础上，本 Demo 与真 Atoms 生产级平台的核心异同对照如下：
+在研读 `atoms.dev` 线上产品与官方文档的基础上，本 Demo 与Atoms 生产级平台的核心异同对照如下：
 
-| 对比维度 | 真 Atoms 生产平台 (`atoms.dev`) | 本项目 (`Atoms Studio Demo`) |
+| 对比维度 | Atoms 生产平台 (`atoms.dev`) | 本项目 (`Atoms Studio Demo`) |
 | :--- | :--- | :--- |
 | **多智能体团队与模式** | 完整 8 角色虚拟团队（Mike / Emma / Bob / Alex / Iris / David / Sarah / Adrian），支持 Team / Engineer 模式、`@` 点名、`#` 引用文件、语音输入与消息排队。 | 实现了核心 **6 角色**（Mike / Iris / Emma / Bob / Alex / Sarah）、**Team / Engineer 双模式**、**Build / Plan 切换**、**Deep Research 开关**与 **`@` 角色点名**；暂未做 `David`（独立数据分析沙盒）、`Adrian`（Google Ads 投放）与语音输入。 |
 | **应用运行与构建环境** | 云端独立容器沙盒（完整 Linux 文件系统、终端命令行 `Terminal`、真实 `npm` 包安装、独立二级子域名 `*.app.atoms.dev`）。 | **浏览器同源虚拟模块实时编译沙盒（`/sandbox-frame`）**，预置 React 19 + Tailwind v4 + 全量 Lucide 图标，优势是 **<100ms 瞬时编译、零容器冷启动**，但受限于无法在沙盒内动态 `npm install` 任意第三方库。 |
@@ -343,7 +343,7 @@ sequenceDiagram
 
 ## 八、功能完成度总览
 
-### ✅ 基于真 Atoms 已完成的功能
+### ✅ 基于Atoms 已完成的功能
 - [x] **首页与探索广场（Discover）**：还原 `atoms.dev` 视觉风格、角色团队展示条、快捷灵感入口、分类筛选、预置 3 套双语可交互应用、浏览/复刻统计与自定义项目删除。
 - [x] **多智能体 SOP 协作流**：`Mike`、`Iris`（深度调研）、`Emma`（PRD 卡片）、`Bob`（架构文件树卡片）、`Alex`（流式多文件生成与里程碑 Diff 卡片）、`Sarah`（SEO 卡片）6 角色协同。
 - [x] **丰富的输入控制器（Composer）**：`Team Mode / Engineer Mode` 切换、`Build / Plan` 模式切换、`Deep Research` 开关、主题色预设选择与 `@角色` 弹窗点名。
@@ -354,7 +354,7 @@ sequenceDiagram
 - [x] **版本历史、复刻、独立发布与源码导出**：多版本快照一键 `Revert` 回滚、一键 `Remix` 复刻、独立公开路由 `/app/[slug]` 发布、`Overview` 生产概览面板、一键导出可独立运行的 Vite + React 工程 `.zip`。
 - [x] **全链路双语与模型热切换**：支持 `跟随系统 / 简体中文 / English` 实时切换（含预置应用内部界面联动）+ 输入语种自动识别 + 右上角多厂商 API 引擎可视化配置。
 
-### ⏳ 未实现的真 Atoms 功能
+### ⏳ 未实现的Atoms 功能
 - [ ] **Atoms Cloud 子应用托管后端**（为生成的应用自动开通独立云数据库表、用户登录鉴权与 Stripe 支付）
 - [ ] **云端真实 Linux 容器与 Web Terminal 命令行**（支持任意第三方 npm 依赖动态安装）
 - [ ] **Visual Editor 中的 AI 图片重绘、本地图片上传替换与内置 SVG 图标检索库**
