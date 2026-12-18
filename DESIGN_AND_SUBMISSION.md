@@ -1,6 +1,6 @@
 # Atoms Studio Demo —— 项目架构、实现思路与产品对标说明文档
 
-- **在线可测试地址（免注册直接体验）**：https://atoms-demo-livid.vercel.app
+- **在线可测试地址（免注册直接体验，部署于 Vercel，需挂 VPN 访问）**：https://atoms-demo-livid.vercel.app
 - **GitHub 源代码仓库（Public）**：https://github.com/wzydxb/atoms-demo
 
 ---

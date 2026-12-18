@@ -1,6 +1,6 @@
 # Atoms Studio Demo — AI 原生多智能体全栈应用构建平台
 
-- **🌐 在线可测试地址（免注册开箱即用）**：[https://atoms-demo-livid.vercel.app](https://atoms-demo-livid.vercel.app)
+- **🌐 在线可测试地址（免注册开箱即用，部署于 Vercel，需挂 VPN 访问）**：[https://atoms-demo-livid.vercel.app](https://atoms-demo-livid.vercel.app)
 - **📄 架构设计与工程取舍说明文档**：[DESIGN_AND_SUBMISSION.md](./DESIGN_AND_SUBMISSION.md)
 
 本项目参考 **Atoms (`atoms.dev`)** 的核心产品体验与多智能体 SOP 协作理念，基于 **Next.js 15 (App Router)**、**TypeScript**、**Tailwind CSS**、**LibSQL（本地 SQLite / 云端 Turso 双模驱动）** 以及**自研同源浏览器多文件 React 实时编译 + Visual Editor 可视化点选编辑沙盒**构建。
