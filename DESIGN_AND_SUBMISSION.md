@@ -1,6 +1,6 @@
 # ROOT / AI Native 全栈工程师笔试说明文档 —— Atoms Studio Demo
 
-- **在线可测试链接**：`<部署后填入你的 Vercel 链接>`
+- **在线可测试链接**：https://atoms-demo-livid.vercel.app
 - **GitHub 源代码仓库（Public）**：https://github.com/wzydxb/atoms-demo
 
 ---

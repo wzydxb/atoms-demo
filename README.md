@@ -1,5 +1,8 @@
 # Atoms Studio Demo — AI-Native Multi-Agent App Builder
 
+- **🌐 Live Online Demo**: [https://atoms-demo-livid.vercel.app](https://atoms-demo-livid.vercel.app)
+- **📄 Engineering & Trade-offs Doc**: [DESIGN_AND_SUBMISSION.md](./DESIGN_AND_SUBMISSION.md)
+
 An end-to-end, runnable **Atoms (`atoms.dev`)** product prototype built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, **LibSQL (SQLite / Turso)**, and an **in-browser Multi-File React + Visual Editor Sandbox**.
 
 ---
