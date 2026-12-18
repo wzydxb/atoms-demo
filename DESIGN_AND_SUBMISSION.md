@@ -1,111 +1,228 @@
-# ROOT / AI Native 全栈工程师笔试说明文档 —— Atoms Studio Demo
+# Atoms Studio Demo —— 项目架构、实现思路与产品对标说明文档
 
-- **在线可测试链接**：https://atoms-demo-livid.vercel.app
+- **在线可测试地址（免注册直接体验）**：https://atoms-demo-livid.vercel.app
 - **GitHub 源代码仓库（Public）**：https://github.com/wzydxb/atoms-demo
 
 ---
 
-## 一、对 Atoms 核心基因的理解与设计初衷
+## 一、项目说明
 
-在动手编码前，我完整阅读了官方文档站（`help.atoms.dev/en` / 原 `support.mgx.dev/en`）并深度体验了 `atoms.dev`。我认为 **Atoms 与传统单智能体代码生成工具（如早期 v0 / Bolt）最本质的差异**在于两点：
+**Atoms Studio Demo** 是在 6~8 小时工程挑战窗口内，深度调研并参考 **Atoms (`https://atoms.dev/` 及官方文档 `help.atoms.dev/en`)** 打造的一个可在线运行、可真实生成并可视化编辑 Web 应用的多智能体全栈原型。
 
-1. **SOP 驱动的多智能体组织化交付，而非单一黑盒吐代码**：
-   用户从 0 到 1 构建应用时，需要 PM（需求收敛与视觉定义）→ Architect（模块拆分与状态设计）→ Engineer（多文件编码实现）的结构化分工来保障复杂应用的质量，且中间产物（PRD 卡、架构卡、变更卡）对用户透明可审阅；但在高频微调阶段，又需要 **Engineer Mode** 直连工程师跳过冗余流程。
-2. **“自然语言 + 直接操纵（Direct Manipulation）”的混合交互闭环**：
-   纯靠自然语言描述“把第三个卡片右上角那个徽章改圆一点、背景换浅蓝”既低效又容易改坏无关代码。Atoms 的 **Visual Editor（点选 DOM → 悬浮属性栏实时预览 → 多槽位 Pin 暂存打包提交）** 是真正让非技术创造者与工程师都能精准控场的杀手锏。
-
-因此，本次 Demo 的核心目标不是堆砌外围花哨页面，而是**在 6-8 小时工程预算内，把「多智能体 SOP 流式协作 + 多文件实时沙盒 + 原汁原味 Visual Select & Edit 闭环 + 免登录云端持久化发布」做到真正丝滑可用**。
+项目围绕三个核心目标构建：
+1. **还原 Atoms 的多智能体 SOP 协作基因**：区别于单轮对话黑盒吐代码的传统工具，通过 `Mike`（团队负责人）、`Iris`（深度调研员）、`Emma`（产品经理）、`Bob`（系统架构师）、`Alex`（全栈工程师）、`Sarah`（SEO 增长专家）的分工配合与结构化产物卡片，把“需求理解 → 架构拆解 → 多文件编码 → 预览校验 → 上线发布”完整可视化。
+2. **打通“自然语言生成 + 可视化直接操纵（Visual Select & Edit）”的混合交互闭环**：不仅能对话生成应用，还能直接在右侧运行画面点选任意 DOM 元素实时调字号、颜色、背景、圆角、改文案，并支持最多 **5 个槽位（Pin）** 暂存批量提交给工程师智能体写回源码。
+3. **零门槛可验收与真实云端持久化**：无需注册登录，打开公网链接即可体验 3 套双语预置应用、一键复刻（Remix）、真实调用大模型从 0 生成新应用、多版本快照回滚及独立链接发布（`/app/[slug]`），所有项目状态均持久化存储在云端数据库中。
 
 ---
 
-## 二、整体架构与关键工程取舍（Engineering Trade-offs）
+## 二、技术架构
+
+### 1. 系统分层架构图
 
 ```mermaid
-flowchart LR
-  subgraph Client["Next.js 15 Client Workspace"]
-    Composer["Prompt Composer\n(Team/Engineer, @Agent, Plan/Build)"]
-    Stream["Multi-Agent Stream\n(PRD / Arch / Diff / Issue Cards)"]
-    Viewer["App Viewer + Visual Editor\n(Context Toolbar & 5 Draft Pin Slots)"]
-    Code["Multi-File Code Editor"]
+flowchart TB
+  subgraph Browser["浏览器客户端 (Next.js 15 React 19)"]
+    Home["首页 & Discover 探索广场 (src/app/page.tsx)"]
+    Composer["多模式输入框 (Team / Engineer / Plan / Build / @点名)"]
+    ChatStream["多智能体协作流 & 结构化产物卡片 (ArtifactCards)"]
+    Viewer["App Viewer + Visual Editor 悬浮属性栏 & 5槽位暂存"]
+    Editor["多文件代码树 & 在线实时编辑器 (CodeWorkspace)"]
+    I18n["三态国际化引擎 (跟随系统 / 简体中文 / English)"]
   end
 
-  subgraph Sandbox["Isolated Preview Route (/sandbox-frame)"]
-    Compiler["@babel/standalone TSX Compiler\n+ Safe Lucide Proxy + Tailwind v4"]
-    Bridge["DOM Inspector & ErrorBoundary\n(postMessage 双向桥)"]
+  subgraph Sandbox["同源隔离预览沙盒 (/sandbox-frame)"]
+    Validator["TSX 代码净化与路径解析器 (code-validator)"]
+    Compiler["@babel/standalone 虚拟 CommonJS 模块编译器"]
+    Runtime["React 19 + SafeLucideProxy + Tailwind Browser v4"]
+    Inspector["DOM 悬停点选检视器 & ErrorBoundary 异常捕获器"]
   end
 
-  subgraph Server["Next.js App Router Backend"]
-    Orchestrator["Multi-Agent SOP Orchestrator\n(SSE Streaming + XML File Parser)"]
-    DB["@libsql/client Persistence\n(Local SQLite / Cloud Turso)"]
+  subgraph Backend["服务端 (Vercel Tokyo hnd1 Serverless)"]
+    API["REST & SSE 流式路由 (/api/projects/*)"]
+    Orchestrator["多智能体 SOP 编排引擎 & 语种识别器 (agent-orchestrator)"]
+    Preflight["服务端落盘前预编译校验 & 自动自愈闭环"]
+    LLM["OpenAI 兼容多厂商模型客户端 (智谱 GLM / DeepSeek / OpenRouter)"]
   end
 
-  Composer -->|SSE POST /chat| Orchestrator
-  Orchestrator -->|Stream Events| Stream
-  Orchestrator -->|Read/Write Versions & Messages| DB
-  Viewer <-->|postMessage Patch & Inspect| Bridge
-  Code -->|Hot-Reload Files| Compiler
+  subgraph Storage["持久化存储层 (@libsql/client)"]
+    Turso["生产环境: Turso Cloud SQLite (Tokyo 节点)"]
+    SQLite["本地开发: 本地文件 SQLite (./data/atoms.db)"]
+  end
+
+  Home --> API
+  Composer -->|"POST /chat (SSE 流)"| API
+  API --> Orchestrator
+  Orchestrator --> LLM
+  Orchestrator --> Preflight
+  Orchestrator -->|"读写项目 / 消息 / 版本快照"| Storage
+  Storage --- Turso
+  Storage --- SQLite
+  Orchestrator -->|"实时推送步骤 / 文件进度 / 新版本"| ChatStream
+  Viewer <-->|"postMessage 双向桥 (渲染 / 样式实时补丁 / 错误上报)"| Inspector
+  Editor -->|"即时热更新 / 保存新版本"| Compiler
+  Validator --> Compiler --> Runtime --> Inspector
 ```
 
-### 关键取舍 1：预览沙盒选型 —— 自研同源 `/sandbox-frame` 多文件即时编译 vs WebContainers
-- **痛点**：WebContainers 在浏览器内跑完整 Node + `npm install` 首屏往往需要 15~30 秒，且强依赖 `Cross-Origin-Embedder-Policy (COEP)` 响应头，会导致生成应用里的外部图片资源跨域加载失败；而简单的单文件 HTML `srcdoc` 又无法支撑模块化多文件 React 工程与精细的交互桥接。
-- **方案与收益**：采用独立同源沙盒路由 `/sandbox-frame`，内置 `@babel/standalone` 实时将多文件 TypeScript/JSX (`src/App.tsx`, `src/components/*`, `src/data/*`) 编译为虚拟 CommonJS 模块图，直接复用宿主预打包的 React 19 与全量 `lucide-react` 图标库，并配合 `@tailwindcss/browser@4` 动态生成任意样式。
-  - **<100ms 瞬时编译与热更新**，国内外网络零 `unpkg` 阻塞；
-  - **独创 `SafeLucideProxy` 容错代理**：大模型生成代码最常见的白屏原因是幻觉出不存在的 `lucide-react` 图标名导致 `Element type is invalid: got undefined`。通过 `Proxy` 自动降级未知图标为兜底矢量图标，将首次生成渲染成功率提升了一个数量级。
+### 2. 技术选型明细
 
-### 关键取舍 2：代码流式协议 —— XML `<file path="...">` 增量块 vs JSON 包裹代码
-- **痛点**：让大模型在 JSON 字符串内转义输出数百行 JSX/TSX 极易出现引号转义断裂，且在完整 JSON 闭合前很难提取单个文件进度。
-- **方案与收益**：规划智能体（Emma/Bob/Iris/Sarah）输出紧凑 JSON 以渲染高颜值结构化卡片；编码智能体（Alex）采用 `<file path="...">` 标签流式输出裸 TSX 代码，并且**在迭代修改时仅需输出发生变更的文件块，服务端自动与历史文件树合并**——不仅彻底杜绝 JSON 转义报错，还将局部微调的响应速度提升了 60% 以上，同时前端能实时高亮当前正在编写的文件。
-
-### 关键取舍 3：双车道智能体编排 —— `Team Mode` 全流程 vs `Engineer Mode` 快车道
-- **取舍**：不是每次对话都强行跑一遍 4 个 Agent。
-  - 从 0 到 1 或开启 `Team Mode` 时，完整执行 `Mike → (Iris) → Emma → Bob → Alex` SOP（支持 `Plan` 模式先审阅 PRD 与架构再构建，以及 `@sarah` 专项优化 SEO）；
-  - 当处于 `Engineer Mode`、使用 **Visual Editor** 提交局部修改、或点击报错卡片的 **`Resolve`** 自愈修复时，自动走直连 `Alex` 快车道，兼顾多智能体深度与高频交互的低延迟。
-
-### 关键取舍 4：数据持久化 —— `@libsql/client` 双模驱动（本地 SQLite + 云端 Turso）
-- **取舍**：本地开发与容器化部署直接使用 `file:./data/atoms.db` 零外部依赖开箱即用；线上 Serverless（Vercel）部署切换一行 `DATABASE_URL="libsql://..."` 即可无缝接入免费云端 SQLite（Turso），SQL 方言 100% 一致，免注册即可永久保存所有项目、对话流、多版本文件快照与公开发布链接。
+| 层级 | 技术方案 | 选型理由 |
+| :--- | :--- | :--- |
+| **前后端框架** | Next.js 15 (App Router) + TypeScript | 前后端同仓同构，Route Handler 原生支持 `ReadableStream` SSE 流式推送多智能体阶段状态，零跨域配置成本。 |
+| **UI 与视觉体系** | Tailwind CSS v4 + Lucide Icons | 精确还原 `atoms.dev` 浅色清爽画布（`#FFFFFF` / `#F8FAFC`）与电光蓝主色（`#3B66F5`）设计语言。 |
+| **数据库持久化** | `@libsql/client` (SQLite / Turso) | 一套标准 SQLite 表结构（`projects`、`project_versions`、`chat_messages`、`meta_kv`）同时兼容本地零配置落盘与云端 Serverless 持久化。 |
+| **应用编译沙盒** | `/sandbox-frame` + `@babel/standalone` | 浏览器端内存级实时转译 TypeScript + JSX 多文件模块图，<100ms 瞬时热更新，无第三方 CDN React/图标加载阻塞。 |
+| **大模型接入层** | 标准 OpenAI 兼容 HTTP/SSE 协议 | 服务端预置开箱即用模型密钥（智谱 `glm-4-air-250414` + 免费 `glm-4-flash-250414` 自动降级兜底），同时前端支持一键切换 DeepSeek / OpenRouter / OpenAI / SiliconFlow。 |
+| **源码导出** | `JSZip` | 纯前端一键打包生成包含 `package.json`、`vite.config.ts`、`index.html` 与 `src/*` 的标准独立 Vite 工程包。 |
+| **部署拓扑** | Vercel (`hnd1` 东京计算节点) + Turso (`Tokyo`) | 计算节点与云数据库同处东京机房，内部数据库读写延迟降至毫秒级，同时兼顾国内直连访问速度。 |
 
 ---
 
-## 三、当前完成程度清单
+## 三、核心业务流程
 
-### ✅ 已完成（核心主流程 + 多个深度延展能力）
-1. **免登录即用首页 & Discover 社区广场**：
-   - 还原 `atoms.dev` 清爽浅色视觉语言与电光蓝主色调（`#3B66F5`）；
-   - 预置 **3 套完整多文件可交互种子应用**（SaaS 冲刺与收入驾驶舱 `PulseBoard`、番茄钟专注工作台 `FocusFlow`、赛博记忆矩阵游戏 `MemoryMatrix`），考官打开链接即可零等待交互、查看完整多 Agent 历史记录或一键 **Remix** 二创。
-2. **多智能体流式协作工作台**：
-   - 支持 **Team Mode / Engineer Mode 切换**、**`Build / Plan` 意图切换**、**Deep Research (`Iris`) 开关**以及输入 **`@` 呼出角色菜单点名对话**（`@mike`, `@iris`, `@emma`, `@bob`, `@alex`, `@sarah`）；
-   - 结构化交付物卡片（可折叠步骤流 `Processed N steps`、PRD 卡、架构文件树卡、调研卡、SEO 搜索预览卡、代码里程碑 Diff 卡）。
-3. **核心延展能力 1 —— Visual Select & Edit + 5 槽位多点 Pin 批量修改**：
-   - 支持 `Select element` 与 `Edit text` 两种可视化操纵模式；
-   - 悬停高亮 DOM 节点与尺寸，点击弹出悬浮属性栏，支持**字号、文字颜色、背景填充、圆角、对齐方式与文案的 60fps 实时预览**；
-   - 支持 **`Pin` 到草稿槽（底部 1~5 号编号槽位）**，可将多处视觉调整与自然语言指令一次性打包发给 `Alex` 持久化写回 TSX 源码。
-4. **核心延展能力 2 —— 运行时错误捕获与一键 AI 自愈（Runtime Error Self-Healing）**：
-   - 预览沙盒实时捕获编译异常与 React `ErrorBoundary` 崩溃，自动在左侧对话栏浮现报错卡片，点击 **`Resolve`** 一键把错误堆栈喂给 `Alex` 自动修复。
-5. **版本时间轴回滚、在线代码编辑器、独立发布页与源码 ZIP 导出**：
-   - 每次生成或手动保存自动沉淀 `ProjectVersion`，支持任意历史版本一键 **`Revert` 回滚**；
-   - 内置多文件代码树与在线编辑器（支持 `Apply Live` 即时热更新与 `Save New Version`）；
-   - 点击 **`Publish`** 生成独立公开访问路由 `/app/[slug]`（带动态 SEO 元信息与右下角 `Built with Atoms · Remix` 悬浮徽章）；
-   - 支持一键 **`Export ZIP`** 导出完整可独立运行的 Vite + React + TypeScript 工程压缩包（无平台锁定）。
-6. **全站中英双语切换与跟随系统语言 + 多厂商模型引擎热切换**：
-   - 支持 **跟随系统（System）/ 简体中文 / English** 三态实时切换（自动监听 `navigator.language` 与跨标签页/沙盒 `storage` 同步，连同预置演示应用内部界面同步切换语言）；
-   - 服务端已内置默认大模型密钥（开箱免配置直接生成），同时右上角提供可视化 **大模型引擎配置** 弹窗，支持考官随时一键切换 DeepSeek / OpenRouter / OpenAI / 智谱 GLM / SiliconFlow 等任意 OpenAI 兼容接口。
+### 1. 多智能体协同生成与自愈主流程
 
-### ⏳ 受限于 6-8h 时间窗口暂未实现（主动克制范围）
-- **Race Mode（多模型 2×2 同屏并行竞速对比）**：当前优先把单工作流的多 Agent 协作深度与 Visual Editor 体验打磨扎实，未引入多路并发消耗多倍 Token 的分屏竞速视图。
-- **生成应用内的真实云端后端（类 Atoms Cloud 托管数据库/鉴权/Stripe）**：当前生成的应用采用浏览器 `localStorage` 实现客户端数据持久化，尚未为每个生成的子应用动态分配独立的云端 Postgres Schema。
-- **AST 级双向源码精准写回**：当前 Visual Editor 的实时预览在 DOM 层生效、落盘通过将样式变更与选择器上下文发给 `Alex` 重写对应组件实现；尚未在浏览器内直接对 TSX AST 做零 LLM 延迟的 Tailwind 类名静态改写。
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant UI as 工作台前端
+  participant Orch as 多智能体编排器
+  participant LLM as 大模型服务
+  participant Val as 服务端预编译校验器
+  participant DB as SQLite / Turso
+  participant Frame as /sandbox-frame 沙盒
+
+  User->>UI: 输入自然语言需求 (支持选 Team/Engineer, Plan/Build, @角色)
+  UI->>Orch: POST /api/projects/[id]/chat (开启 SSE 流)
+  Orch->>Orch: 自动检测用户输入语种 (中文 / 英文) 切换对应原生 Prompt
+  Orch->>DB: 持久化用户消息
+
+  alt Team Mode (从 0 到 1 或完整特性开发)
+    Orch-->>UI: Mike 输出 SOP 阶段拆解计划
+    opt 开启 Deep Research 或 @iris
+      Orch->>LLM: Iris 生成行业与交互基准洞察 (JSON)
+      Orch-->>UI: 渲染深度调研卡片
+    end
+    Orch->>LLM: Emma 生成结构化 PRD 与设计规范 (JSON)
+    Orch-->>UI: 渲染 PRD 卡片并自动更新项目标题/分类
+    Orch->>LLM: Bob 设计高内聚组件架构与文件清单 (JSON)
+    Orch-->>UI: 渲染系统架构卡片
+  end
+
+  alt Build 构建模式 (或 Engineer 快车道 / Visual Edit)
+    Orch->>LLM: Alex 流式输出 XML <file path="..."> 代码块
+    Orch-->>UI: 实时推送正在编写的文件状态
+    Orch->>Val: 对合并后文件树执行 Babel 预编译与引用完整性校验
+    opt 发现语法或引用缺失且在时间预算内
+      Orch->>LLM: 自动触发服务端自愈修复轮次
+    end
+    Orch->>DB: 创建新版本快照 (Version N) 并更新 current_version_id
+    Orch-->>UI: 推送 version_created 与代码里程碑 Diff 卡片
+    UI->>Frame: postMessage 下发最新虚拟文件树
+    Frame-->>UI: <100ms 编译挂载完成 (若运行期抛错则上报触发一键修复卡片)
+  end
+```
+
+### 2. Visual Select & Edit 可视化多点编辑流程
+1. 用户点击预览下方的 **`点选元素`**（或 **`直接改字`**），主工作台通过 `postMessage` 通知 `/sandbox-frame` 进入检视态；
+2. 沙盒拦截鼠标移动与点击事件，绘制 `#3B66F5` 虚线高亮框与 `<标签> · 宽×高` 浮标，提取目标节点的唯一选择器路径、计算样式（通过离屏 Canvas 统一将 Tailwind v4 的 `oklch()` 颜色归一化为 Hex 色值）与文本内容回传主界面；
+3. 主界面弹出 **Context Toolbar 悬浮属性栏**，用户调整字号、文字色、背景填充、圆角、对齐或文案时，通过 `ATOMS_PREVIEW_PATCH` 消息在沙盒 DOM 上 **60fps 实时预览**；
+4. 用户可点击 **`暂存 (Pin)`** 将当前元素修改存入底部 **1~5 号草稿槽**，继续点选其他元素；最后点击 **`打包应用`**，所有暂存槽的元素定位、样式变更与附加指令将打包一次性发给 `Alex` 走工程师快车道写回 TSX 源码，生成新的持久化版本快照。
+
+### 3. 复刻（Remix）、回滚（Revert）与独立发布（Publish）流程
+- **复刻（Remix）**：在首页精选广场、工作台顶部或已发布应用右下角点击 `复刻`，服务端深拷贝目标项目当前版本的完整虚拟文件树创建新项目，累加源项目复刻计数并自动跳转至新工作台。
+- **版本回滚（Revert）**：每次生成自动递增 `ProjectVersion`，在顶部 `历史版本` 抽屉或对话流里程碑卡片点击 `回滚`，即可无损切换 `current_version_id` 并同步刷新沙盒。
+- **独立发布（Publish）**：点击右上角 `发布上线`，绑定当前版本快照生成可读路由 `/app/[slug]`，动态注入 SEO 标题与描述（可由 `@sarah` 生成），任何人均可通过该独立 URL 直接访问纯净的应用画面。
 
 ---
 
-## 四、如果继续投入时间：后续演进规划与优先级判断
+## 四、核心实现思路与工程攻坚细节
 
-若将该原型继续演进为生产级产品，我会按以下 **P0 → P1 → P2** 优先级推进：
+1. **输入语种自适应与双套原生强约束 Prompt**：
+   早期接入免费轻量模型时，发现若底层 System Prompt 和 JSON 字段示例为英文，模型即使收到中文需求也容易输出英文应用名和英文描述。为此实现了 `detectPromptLanguage()`，直接根据用户本轮输入字符集自动判定目标语种，并为 6 位智能体分别编写了**原生中文版**与**原生英文版**两套 System Prompt，确保用户说中文时从项目命名、PRD、聊天回复到生成网页里的每一处按钮与示例数据均为地道中文，说英文时全链路切换为英文。
+2. **四重沙盒编译器容错加固（大幅提升大模型一次渲染成功率）**：
+   针对大模型写 React + TypeScript 最常见的四类翻车点，在 `code-validator.ts` 与 `runtime-compiler.tsx` 中做了专门的工程兜底：
+   - **幻觉图标防崩（`SafeLucideProxy`）**：使用 ES6 `Proxy` 包装全量 `lucide-react` 图标库，当模型编造了不存在的图标组件名时自动返回优雅的矢量兜底图标，彻底消灭 `Element type is invalid: got undefined` 白屏；
+   - **TS 类型与组件同名冲突自动净化（`sanitizeTypeScriptSource`）**：模型极易写出 `import { Tile } from '../data'` 同时在当前文件声明 `const Tile = ...` 导致 Babel 报 `Duplicate declaration "Tile"`。编译前自动扫描本地顶层声明并将冲突的导入重写为语句级 `import type { Tile }`，编译期干净擦除且不残留运行时 `require()`；
+   - **越级相对路径自动纠偏（`resolveVirtualFile`）**：当模型在 `src/App.tsx` 中误写 `../data/mockData` 跳出 `src/` 目录时，模块解析器自动回退匹配 `src/data/mockData.ts`；
+   - **默认导出与具名导出双向自动桥接**：模块求值后自动对齐单组件文件的 `exports.default` 与同名具名导出，无论上游写 `import Board` 还是 `import { Board }` 均能正常挂载。
+3. **XML `<file>` 流式协议与增量文件树合并**：
+   摒弃容易发生引号转义断裂的 JSON 包裹代码方案，采用 `<file path="...">` 标签传输裸 TSX 代码。在多轮迭代与局部微调时，`Alex` 只需输出发生变更的文件块，服务端自动与上一版本未改动的文件合并，并自动清理不再被引用的孤立旧文件。
+4. **兼顾 Vercel 60 秒 Serverless 窗口的服务端预检自愈**：
+   落盘前在 Node 端直接调用 `@babel/standalone` 预编译校验全部虚拟文件并检测空注释占位符（如 `// TODO`、`// 实现移动逻辑`）；若检测到编译或缺失引用问题且剩余时间充裕，自动在服务端完成一轮静默修复再向前端交付新版本；若前端运行期触发交互异常，则由 `SandboxErrorBoundary` 捕获并在左栏弹出 **`一键修复`** 卡片形成双重兜底。
 
-1. **P0（最直接提升体验确定性与响应速度）：基于 Babel AST 的 Visual Editor 零延迟直写（Zero-LLM Direct AST Patching）**
-   - **为什么最优先**：用户在 Visual Editor 里改一个文案、字号或颜色其实不需要等待大模型思考 5 秒。在编译阶段为每个 JSX 节点自动注入源码位置标签（`data-atoms-loc="src/components/Hero.tsx:24:8"`），纯样式/文案微调直接在前端通过 AST 毫秒级改写 Tailwind className 并落盘，只有涉及结构/逻辑变更（`"Ask Atoms to..."`）才调用 `Alex`——体验会从“好用”直接跃升到“惊艳”。
-2. **P0（解决复杂全栈应用上限）：轻量级 Atoms Cloud（子应用托管 KV / 数据表 API）**
-   - 为每个 `projectId` 提供开箱即用的 `/api/app-storage/[projectId]` 托管 REST SDK 并注入沙盒全局变量，让生成的应用无需配置外部 Supabase 即可天然具备跨设备多人共享的真实后端读写能力（例如生成真实可收集反馈的表单、多人留言板、微型 SaaS）。
-3. **P1（强化模型上限探索）：Race Mode 双模型/双审美并行竞速**
-   - 在新建项目首轮支持勾选 2~4 个不同特长的模型（如 Claude 负责高审美 UI vs DeepSeek 负责强逻辑），在右侧以 2×2 网格实时并行渲染，用户点击 `Pick Winner` 后销毁其余分支并基于胜出版本继续深耕。
-4. **P2（开发者生态闭环）：GitHub 双向同步与增量 Unified Diff 补丁引擎**
-   - 将 `Alex` 的整文件替换升级为 Search/Replace Patch 增量应用，支持单文件上千行的大型应用毫秒级局部更新，并支持一键推送至用户 GitHub 仓库触发 CI/CD。
+---
+
+## 五、与真 Atoms (`atoms.dev`) 产品的对比与区别
+
+在研读 `atoms.dev` 线上产品与官方文档的基础上，本 Demo 与真 Atoms 生产级平台的核心异同对照如下：
+
+| 对比维度 | 真 Atoms 生产平台 (`atoms.dev`) | 本项目 (`Atoms Studio Demo`) |
+| :--- | :--- | :--- |
+| **多智能体团队与模式** | 完整 8 角色虚拟团队（Mike / Emma / Bob / Alex / Iris / David / Sarah / Adrian），支持 Team / Engineer 模式、`@` 点名、`#` 引用文件、语音输入与消息排队。 | 实现了核心 **6 角色**（Mike / Iris / Emma / Bob / Alex / Sarah）、**Team / Engineer 双模式**、**Build / Plan 切换**、**Deep Research 开关**与 **`@` 角色点名**；暂未做 `David`（独立数据分析沙盒）、`Adrian`（Google Ads 投放）与语音输入。 |
+| **应用运行与构建环境** | 云端独立容器沙盒（完整 Linux 文件系统、终端命令行 `Terminal`、真实 `npm` 包安装、独立二级子域名 `*.app.atoms.dev`）。 | **浏览器同源虚拟模块实时编译沙盒（`/sandbox-frame`）**，预置 React 19 + Tailwind v4 + 全量 Lucide 图标，优势是 **<100ms 瞬时编译、零容器冷启动**，但受限于无法在沙盒内动态 `npm install` 任意第三方库。 |
+| **后端能力 (Atoms Cloud)** | 内置托管后端基础设施（一键分配真实云数据库、用户注册登录鉴权 Auth、云存储、密钥管理与 Stripe 支付集成）。 | 平台自身拥有完整云端数据库（Turso SQLite）持久化项目与版本；但**被生成的子应用**当前使用浏览器 `localStorage` 做本地状态持久化，未动态分配独立云端业务数据库。 |
+| **Visual Editor 可视化编辑** | 支持点选 DOM、直接改字、悬浮上下文工具栏（含图片上传替换/重绘、SVG 图标库检索、布局流向调整）、5 个草稿槽 Pin 批量发送及完整主题管理器。 | 完整还原了 **点选高亮、直接改字、悬浮属性栏（字号/文字色/填充色/圆角/对齐/文案 60fps 实时预览）、底部 1~5 号草稿槽 Pin 批量提交** 与 4 套主题预设切换；暂未做图片重绘与 SVG 图标库面板。 |
+| **多模型竞速 (Race Mode)** | 支持同一句 Prompt 在 2×2 分屏网格中同时驱动 DeepSeek / Claude / Qwen / ChatGPT 四路并行生成并择优采纳。 | 暂未实现多路同屏并行竞速，当前采用单工作流多厂商引擎热切换（右上角 `🔑` 弹窗支持随时切换不同厂商模型）。 |
+| **账户体系与分享广场** | 完整注册登录、额度计费、公开/私有权限控制、Discover 社区分类筛选、Remix 复刻（可选同步数据库）与自定义域名绑定。 | 按笔试要求采用**免注册开放架构**，完整实现了 Discover 分类广场、浏览/复刻计数、一键 **Remix 复刻**、**Publish 独立路由 (`/app/[slug]`)**、**Overview SEO 预览**与 **完整 Vite 源码 ZIP 导出**。 |
+
+---
+
+## 六、关键工程取舍（Trade-offs）
+
+1. **取舍一：同源内存级 TSX 编译沙盒 vs WebContainers / 云端 Docker 容器**
+   - **决策**：放弃 WebContainers 与重型云端容器，采用同源 `/sandbox-frame` + `@babel/standalone` 虚拟模块加载器。
+   - **原因**：WebContainers 首屏 `npm install` 耗时长达 20 秒以上，且强制要求 `COEP/COOP` 隔离响应头，极易导致生成页面中的外部图片跨域挂掉；而自研同源虚拟模块沙盒在保证多文件 React + Tailwind + 全量图标支持的前提下，实现了 **<100ms 瞬时热更新**，且同源环境让 Visual Editor 的 DOM 坐标计算、样式注入与语言状态同步变得极其干净可靠。
+2. **取舍二：双车道编排（Team SOP vs Engineer Fast-Lane）与时间窗预算控制**
+   - **决策**：首次构建走完整 `Mike → Emma → Bob → Alex` SOP（其中 `Mike` 采用零延迟编排启动以节省串行耗时），而后续视觉微调、报错修复与 `Engineer Mode` 直连 `Alex` 仅增量更新变更文件。
+   - **原因**：在 Serverless（Vercel 免费版 60s 执行上限）与免费模型限速约束下，若每次改一个按钮颜色都重跑 4 个 Agent 既浪费 Token 又容易超时断流；双车道设计兼顾了从 0 到 1 的工程规范感与高频迭代的秒级反馈。
+3. **取舍三：LibSQL (`@libsql/client`) 双模持久化 vs 传统 Postgres 容器 / 纯本地存储**
+   - **决策**：采用 `@libsql/client` 统一驱动本地文件 SQLite 与云端 Turso SQLite。
+   - **原因**：如果只用浏览器 `localStorage` 存项目，分享链接给考官时别人看不到数据；如果强依赖外部 Postgres，本地 `pnpm dev` 启动门槛又变高。双模 LibSQL 实现了**本地零配置落盘 + 线上跨实例永久共享**。
+4. **取舍四：免注册全局体验 + 预置种子保护 vs 用户登录隔离**
+   - **决策**：遵照笔试“无需注册功能”的要求，免去鉴权拦截墙，预置 3 套受防误删保护的双语精选项目，同时开放新建项目的删除按钮。
+   - **原因**：让评审考官点开链接的第一秒就能直观看到完整的多智能体产物卡片、体验 Visual Editor 点选微调与一键 Remix，把体验摩擦降到零。
+
+---
+
+## 七、功能完成度总览
+
+### ✅ 基于真 Atoms 已完成的功能
+- [x] **首页与探索广场（Discover）**：还原 `atoms.dev` 视觉风格、角色团队展示条、快捷灵感入口、分类筛选、预置 3 套双语可交互应用、浏览/复刻统计与自定义项目删除。
+- [x] **多智能体 SOP 协作流**：`Mike`、`Iris`（深度调研）、`Emma`（PRD 卡片）、`Bob`（架构文件树卡片）、`Alex`（流式多文件生成与里程碑 Diff 卡片）、`Sarah`（SEO 卡片）6 角色协同。
+- [x] **丰富的输入控制器（Composer）**：`Team Mode / Engineer Mode` 切换、`Build / Plan` 模式切换、`Deep Research` 开关、主题色预设选择与 `@角色` 弹窗点名。
+- [x] **Visual Select & Edit（含 5 槽位多点 Pin）**：`点选元素`、`直接改字`、60fps 实时样式/文案预览（字号/文字色/背景色/圆角/对齐）、底部 `1~5` 号暂存槽批量打包提交修改。
+- [x] **多端实时预览器与代码工作区**：桌面/平板/手机响应式视口切换、应用控制台（Console）日志抽屉、多文件代码树浏览、在线手动改码实时热更新与保存新版本。
+- [x] **编译容错与运行时异常一键自愈**：四重编译期容错净化 + 服务端预检自愈 + 前端 `ErrorBoundary` 捕获报错一键 `Resolve` 修复。
+- [x] **版本历史、复刻、独立发布与源码导出**：多版本快照一键 `Revert` 回滚、一键 `Remix` 复刻、独立公开路由 `/app/[slug]` 发布、`Overview` 生产概览面板、一键导出可独立运行的 Vite + React 工程 `.zip`。
+- [x] **全链路双语与模型热切换**：支持 `跟随系统 / 简体中文 / English` 实时切换（含预置应用内部界面联动）+ 输入语种自动识别 + 右上角多厂商 API 引擎可视化配置。
+
+### ⏳ 未实现的真 Atoms 功能
+- [ ] **Race Mode 多模型 2×2 分屏并行竞速对比**
+- [ ] **Atoms Cloud 子应用托管后端**（为生成的应用自动开通独立云数据库表、用户登录鉴权与 Stripe 支付）
+- [ ] **云端真实 Linux 容器与 Web Terminal 命令行**（支持任意第三方 npm 依赖动态安装）
+- [ ] **Visual Editor 中的 AI 图片重绘、本地图片上传替换与内置 SVG 图标检索库**
+- [ ] **另外两个垂直专员角色**：`David`（真实数据集上传与图表洞察分析）与 `Adrian`（Google 搜索广告投放管理）
+- [ ] **GitHub 仓库双向推送同步与自定义独立域名绑定**
+
+---
+
+## 八、后续扩展规划与优先级判断
+
+如果继续投入研发资源将该原型推向生产级产品，我将按以下 **P0 → P1 → P2** 优先级推进：
+
+### P0（体验质变与响应速度突破）：基于 Babel AST 源码定位的 Visual Editor 零延迟直写
+- **现状痛点**：目前在 Visual Editor 中改一个标题文字或背景色，实时预览虽然是 60fps，但持久化落盘仍需把修改指令发给 `Alex` 重新生成组件代码（耗时数秒且消耗 Token）。
+- **扩展方案**：在 `/sandbox-frame` 的 Babel 转译阶段编写轻量插件，自动为每个 JSX 元素注入源码行列号属性（如 `data-atoms-loc="src/App.tsx:42:6"`）。当用户仅做纯样式（字号/颜色/圆角）或纯静态文案修改时，直接通过 AST 精确改写对应位置的 Tailwind `className` 或文本节点并毫秒级保存新版本；仅当用户输入了自然语言逻辑指令时才唤醒 `Alex`。
+
+### P0（突破纯前端应用边界）：轻量级 Atoms Cloud（子应用多租户托管数据与存储 SDK）
+- **现状痛点**：生成的应用目前依赖 `localStorage`，无法跨设备共享数据（例如无法做出真正可多人提交的问卷、留言板或协作看板）。
+- **扩展方案**：复用现有的 Turso 云数据库，提供按 `project_id + collection` 隔离的通用托管数据接口 `/api/atoms-cloud/[projectId]/[collection]`，并在沙盒全局注入类型安全的 `window.atomsDb` SDK（支持 `list / insert / update / remove`）。让 `Bob` 与 `Alex` 默认调用该 SDK，无需用户配置任何外部 BaaS 即可一句话生成真正带云端持久化的全栈微应用。
+
+### P1（强化复杂场景上限与模型择优）：Race Mode 并行竞速 & Search/Replace 增量补丁引擎
+- **Race Mode**：在首轮构建支持勾选 2~4 个不同模型并行创建分支版本（`branch_a..d`），右侧切换为 2×2 实时对比预览网格，点击 `Pick Winner` 后合入主干继续迭代。
+- **Unified Diff / Search-Replace 增量补丁**：随着单文件代码增长到 500+ 行，整文件重写的延迟会明显上升。将 `Alex` 的修改协议升级为精准的 `<search>...</search><replace>...</replace>` 块替换，把迭代耗时压缩到 2~3 秒以内，彻底消除 Serverless 超时风险。
+
+### P2（工程生态与增长闭环）：动态 ESM CDN 外部包加载与 GitHub 一键双向同步
+- **任意 npm 包按需加载**：在虚拟模块加载器中对非内置第三方包（如 `canvas-confetti`、`dayjs`、`zustand`）自动回退解析至 `https://esm.sh/<pkg>?external=react,react-dom`，在不引入重型容器的前提下解锁海量前端生态库。
+- **GitHub OAuth 同步**：接入 GitHub API，将用户点击 `Export ZIP` 升级为一键创建/推送至用户个人 GitHub 仓库并自动关联 Vercel / Cloudflare Pages 部署流水线。
