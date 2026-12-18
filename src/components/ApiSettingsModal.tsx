@@ -25,6 +25,11 @@ export function saveLlmConfig(cfg: CustomLlmConfig) {
 
 const PROVIDER_PRESETS = [
   {
+    name: "Zhipu GLM-4-Flash (Free)",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-4-flash",
+  },
+  {
     name: "DeepSeek",
     baseUrl: "https://api.deepseek.com/v1",
     model: "deepseek-chat",
