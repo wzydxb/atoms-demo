@@ -45,12 +45,32 @@ export function resolveVirtualFile(
     "/index.tsx",
     "/index.ts",
   ];
-  for (const ext of extensions) {
-    const full = candidateBase + ext;
-    if (Object.prototype.hasOwnProperty.call(files, full)) {
-      return full;
+
+  const basesToTry = [candidateBase];
+  if (!candidateBase.startsWith("src/")) {
+    basesToTry.push(`src/${candidateBase}`);
+  }
+
+  for (const base of basesToTry) {
+    for (const ext of extensions) {
+      const full = base + ext;
+      if (Object.prototype.hasOwnProperty.call(files, full)) {
+        return full;
+      }
     }
   }
+
+  // Last-resort unambiguous suffix match inside src/ (e.g. "../components/Tile" -> "src/components/Tile.tsx")
+  const cleanTail = candidateBase.replace(/^(?:\.\.\/)+/, "");
+  if (cleanTail) {
+    for (const ext of extensions) {
+      const full = `src/${cleanTail}${ext}`;
+      if (Object.prototype.hasOwnProperty.call(files, full)) {
+        return full;
+      }
+    }
+  }
+
   return null;
 }
 
@@ -96,6 +116,14 @@ export function sanitizeTypeScriptSource(source: string): string {
         }
         return raw;
       });
+      const nonEmpty = specs.map((x) => x.trim()).filter(Boolean);
+      if (
+        nonEmpty.length > 0 &&
+        nonEmpty.every((x) => x.startsWith("type "))
+      ) {
+        const stripped = nonEmpty.map((x) => x.replace(/^type\s+/, ""));
+        return `import type { ${stripped.join(", ")} } from ${fromPart}`;
+      }
       return `import {${specs.join(",")}} from ${fromPart}`;
     }
   );

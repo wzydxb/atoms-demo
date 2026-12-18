@@ -21,11 +21,11 @@ export function resolveLlmConfig(custom?: CustomLlmConfig): ResolvedLlmConfig {
   let model =
     custom?.model?.trim() ||
     process.env.OPENAI_MODEL?.trim() ||
-    "glm-4-flash-250414";
+    "glm-4-air-250414";
 
-  // Automatically upgrade legacy Zhipu free model ID to the much stronger 250414 free release
+  // Automatically upgrade legacy Zhipu 9B flash ID to high-capability glm-4-air-250414 (with free fallback on quota error)
   if (baseUrl.includes("bigmodel.cn") && model === "glm-4-flash") {
-    model = "glm-4-flash-250414";
+    model = "glm-4-air-250414";
   }
 
   return {
@@ -56,7 +56,7 @@ export async function completeChat(
     ? config.baseUrl
     : `${config.baseUrl}/chat/completions`;
 
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -66,11 +66,34 @@ export async function completeChat(
       model: config.model,
       messages,
       temperature: options?.temperature ?? 0.5,
-      max_tokens: options?.maxTokens ?? 4096,
+      max_tokens: options?.maxTokens ?? 4095,
       stream: false,
     }),
     signal: options?.signal,
   });
+
+  // Seamless fallback to unlimited free glm-4-flash-250414 if Zhipu Air gift quota ever exhausts
+  if (
+    !res.ok &&
+    config.baseUrl.includes("bigmodel.cn") &&
+    config.model !== "glm-4-flash-250414"
+  ) {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "glm-4-flash-250414",
+        messages,
+        temperature: options?.temperature ?? 0.5,
+        max_tokens: options?.maxTokens ?? 4095,
+        stream: false,
+      }),
+      signal: options?.signal,
+    });
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -97,7 +120,7 @@ export async function streamChat(
     ? config.baseUrl
     : `${config.baseUrl}/chat/completions`;
 
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -107,11 +130,33 @@ export async function streamChat(
       model: config.model,
       messages,
       temperature: options?.temperature ?? 0.4,
-      max_tokens: options?.maxTokens ?? 8192,
+      max_tokens: Math.min(options?.maxTokens ?? 4095, 4095),
       stream: true,
     }),
     signal: options?.signal,
   });
+
+  if (
+    !res.ok &&
+    config.baseUrl.includes("bigmodel.cn") &&
+    config.model !== "glm-4-flash-250414"
+  ) {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "glm-4-flash-250414",
+        messages,
+        temperature: options?.temperature ?? 0.4,
+        max_tokens: Math.min(options?.maxTokens ?? 4095, 4095),
+        stream: true,
+      }),
+      signal: options?.signal,
+    });
+  }
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => "");

@@ -159,6 +159,7 @@ export async function runMultiAgentTurn(
   input: OrchestrateInput,
   emit: (event: StreamEvent) => void
 ): Promise<void> {
+  const turnStartMs = Date.now();
   const detectedLang = detectPromptLanguage(
     input.prompt,
     input.visualPins,
@@ -252,6 +253,7 @@ export async function runMultiAgentTurn(
       visualPins: input.visualPins,
       errorContext: input.errorContext,
       isZh,
+      turnStartMs,
       llmConfig,
       emit,
       signal: input.signal,
@@ -353,38 +355,15 @@ export async function runMultiAgentTurn(
     })),
   });
 
-  const mikeIntroRaw = await completeChat(
-    [
-      {
-        role: "system",
-        content: isZh
-          ? "你是 Atoms 多智能体软件团队的负责人 Mike。请用 **简体中文** 写一段精炼有活力的两句话开场安排（60字以内），向用户说明你如何将本次需求分工给 Emma（产品经理）、Bob（系统架构师）和 Alex（全栈工程师）。严禁输出英文句子！"
-          : "You are Mike, AI Team Leader on the Atoms multi-agent software team. Write a crisp, energetic 2-sentence kickoff plan in **English** (under 55 words) explaining how you are splitting the user's request across Emma (PM), Bob (Architect), and Alex (Engineer).",
-      },
-      {
-        role: "user",
-        content: isZh
-          ? `用户需求：${input.prompt}\n当前模式：团队协作模式（${
-              input.intent === "build" ? "直接构建" : "先出方案"
-            }）${input.deepResearch ? " + 深度调研" : ""}\n是否已有存量代码：${
-              hasExistingApp ? "是（迭代升级）" : "否（从0到1构建）"
-            }`
-          : `User request: ${input.prompt}\nMode: Team Mode (${input.intent.toUpperCase()})${
-              input.deepResearch ? " + Deep Research" : ""
-            }\nExisting app present: ${
-              hasExistingApp ? "Yes (iteration)" : "No (0-to-1 build)"
-            }`,
-      },
-    ],
-    llmConfig,
-    { temperature: 0.5, maxTokens: 240, signal: input.signal }
-  );
+  const mikeIntroText = isZh
+    ? `收到需求！已启动标准 SOP 协作流水线：先由 **Emma** 梳理产品需求规格（PRD），再由 **Bob** 设计高内聚组件架构，最后交由 **Alex** 完成完整可交互代码编写与实时预览校验。`
+    : `Got it! Kicking off our multi-agent SOP pipeline: **Emma** will structure the PRD, **Bob** will design a cohesive component architecture, and **Alex** will implement and verify the live interactive app.`;
 
   const mikeMsg = await appendChatMessage({
     projectId: project.id,
     role: "agent",
     agentId: "mike",
-    content: mikeIntroRaw.trim(),
+    content: mikeIntroText,
     steps: sopSteps,
   });
   emit({ type: "message_saved", message: mikeMsg });
@@ -459,6 +438,7 @@ export async function runMultiAgentTurn(
     prd: prdArtifact,
     architecture: archArtifact,
     isZh,
+    turnStartMs,
     llmConfig,
     emit,
     signal: input.signal,
@@ -901,6 +881,7 @@ async function runAlexEngineer(params: {
   visualPins?: VisualEditPin[];
   errorContext?: { errorMessage: string; stack?: string };
   isZh: boolean;
+  turnStartMs: number;
   llmConfig: ReturnType<typeof resolveLlmConfig>;
   emit: (e: StreamEvent) => void;
   signal?: AbortSignal;
@@ -915,6 +896,7 @@ async function runAlexEngineer(params: {
     visualPins,
     errorContext,
     isZh,
+    turnStartMs,
     llmConfig,
     emit,
     signal,
@@ -1127,14 +1109,33 @@ OUTPUT FORMAT (STRICT XML TAGS):
     ...parsed.files,
   };
 
+  // Prune unreferenced legacy child files whenever src/App.tsx was rewritten during an error fix or refactor
+  const pruneOrphans = (filesMap: Record<string, string>) => {
+    const appCode = filesMap["src/App.tsx"];
+    if (!appCode) return;
+    for (const fileKey of Object.keys(filesMap)) {
+      if (fileKey === "src/App.tsx" || fileKey.endsWith(".css")) continue;
+      const baseName = fileKey
+        .split("/")
+        .pop()
+        ?.replace(/\.(tsx|ts|jsx|js)$/, "");
+      if (baseName && !appCode.includes(baseName)) {
+        delete filesMap[fileKey];
+      }
+    }
+  };
+  if (parsed.files["src/App.tsx"]) {
+    pruneOrphans(mergedFiles);
+  }
+
   let entryFile = mergedFiles["src/App.tsx"]
     ? "src/App.tsx"
     : Object.keys(mergedFiles).find((k) => k.endsWith("App.tsx")) ||
       generatedPaths[0];
 
-  // SERVER-SIDE PRE-FLIGHT COMPILE & LINK VALIDATION + AUTO-REPAIR LOOP!
+  // SERVER-SIDE PRE-FLIGHT COMPILE & LINK VALIDATION + AUTO-REPAIR LOOP (within Vercel 60s budget)
   const preflightErrors = validateGeneratedProject(mergedFiles, entryFile);
-  if (preflightErrors.length > 0) {
+  if (preflightErrors.length > 0 && Date.now() - turnStartMs < 24000) {
     for (const st of activeSteps) st.status = "done";
     activeSteps.push({
       id: "ax-preflight-fix",
