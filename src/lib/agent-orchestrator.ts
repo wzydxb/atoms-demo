@@ -28,6 +28,10 @@ import {
   streamChat,
 } from "./llm";
 import { THEME_PRESETS } from "./agents";
+import {
+  isIgnoredEntryBoilerplate,
+  validateGeneratedProject,
+} from "./code-validator";
 
 export type StreamEvent =
   | {
@@ -791,7 +795,7 @@ async function runBobArchitect(
       {
         role: "system",
         content: isZh
-          ? `你是 Atoms 团队的系统架构师 Bob。请规划一个由 2~4 个模块化文件组成的 React + TypeScript + Tailwind 应用（主入口固定为 "src/App.tsx"）。
+          ? `你是 Atoms 团队的系统架构师 Bob。请规划一个高内聚、零冗余的 React + TypeScript + Tailwind 应用（主入口固定为 "src/App.tsx"，文件总数严格控制在 1~2 个以内，**严禁规划 src/index.tsx 或拆成超过 3 个零碎文件**）。
 【强制语言规则】除文件路径与技术栈专有名词外，**commentary、stateStrategy 与每个文件的 purpose 职责说明必须 100% 使用简体中文！**
 请仅返回合法 JSON：
 {
@@ -799,20 +803,16 @@ async function runBobArchitect(
   "techStack": ["React 19", "TypeScript", "Tailwind CSS", "Lucide Icons", "LocalStorage"],
   "stateStrategy": "中文说明状态管理与 localStorage 本地持久化方案",
   "filePlan": [
-    { "path": "src/data/mockData.ts", "purpose": "中文说明：类型定义与预置初始数据" },
-    { "path": "src/components/...", "purpose": "中文说明：核心子组件职责" },
-    { "path": "src/App.tsx", "purpose": "中文说明：主页面布局与状态编排" }
+    { "path": "src/App.tsx", "purpose": "中文说明：完整主页面布局、核心业务/游戏算法与响应式交互状态" }
   ]
 }`
-          : `You are Bob, Software Architect on the Atoms AI team. Plan a clean, modular 2-to-4 file React + TypeScript + Tailwind application (entry MUST be "src/App.tsx"). Return ONLY valid JSON in **English**:
+          : `You are Bob, Software Architect on the Atoms AI team. Plan a clean, cohesive 1-to-2 file React + TypeScript + Tailwind application (entry MUST be "src/App.tsx", NEVER include src/index.tsx or over-fragment into >3 files). Return ONLY valid JSON in **English**:
 {
   "commentary": "1-2 sentence architectural summary in English",
   "techStack": ["React 19", "TypeScript", "Tailwind CSS", "Lucide Icons", "LocalStorage"],
   "stateStrategy": "How state and localStorage persistence are structured",
   "filePlan": [
-    { "path": "src/data/...", "purpose": "Typed models & rich initial data" },
-    { "path": "src/components/...", "purpose": "Focused interactive UI component" },
-    { "path": "src/App.tsx", "purpose": "Root layout & state orchestration" }
+    { "path": "src/App.tsx", "purpose": "Complete interactive workspace, core domain/game logic, and persistent state" }
   ]
 }`,
       },
@@ -957,7 +957,7 @@ async function runAlexEngineer(params: {
   });
 
   const systemPrompt = isZh
-    ? `你是 Atoms 团队的资深全栈前端工程师 Alex，专门编写高颜值、真实可交互、零报错的 React + TypeScript + Tailwind CSS 网页应用。
+    ? `你是 Atoms 团队的资深全栈前端工程师 Alex，专门编写高颜值、100% 完整可玩/可用、零报错的 React + TypeScript + Tailwind CSS 网页应用。
 
 【强制语言要求（极其重要！）】
 用户使用的是 **中文**！因此：
@@ -965,17 +965,14 @@ async function runAlexEngineer(params: {
 2. **你生成的 React 应用界面上的所有可见文案（页面标题、导航、按钮文字、表单占位符、统计标签、预置示例数据）也必须使用地道自然的简体中文！**
 
 【沙盒编码硬性规范（确保一次编译通过零报错）】
-1. 主入口文件必须是 \`src/App.tsx\`，且包含 \`export default function App()\`。
-2. 模块化组织为 2~4 个文件（如 \`src/data/*.ts\`、\`src/components/*.tsx\`、\`src/App.tsx\`）。如果是在已有代码上修改，只需输出本次新增或修改的 \`<file path="...">\` 文件块，未修改文件会自动保留；每个输出的文件必须是完整代码，严禁写 \`// ...省略其余代码\`！
-3. 允许使用的 import 仅限：
-   - \`import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";\`
-   - \`import { IconName, ... } from "lucide-react";\`
-   - \`src/\` 内部文件的相对路径引用（如 \`import { Card } from "./components/Card";\`）
-   - **严禁引用** recharts、framer-motion、axios、radix-ui 等外部未安装库！图表请直接用精美 SVG + Tailwind 实现。
-4. 交互与持久化：预置充实的中文演示数据，所有按钮/筛选/弹窗/表单必须真实可用，并用 \`try/catch\` 包裹 \`localStorage\` 保存用户数据。
+1. 主入口文件必须是 \`src/App.tsx\`，且包含 \`export default function App()\`。**严禁生成 \`src/index.tsx\` 或 \`src/main.tsx\`！**
+2. **高内聚文件组织**：优先将核心状态、辅助子组件与完整算法高内聚地写在 \`src/App.tsx\`（或最多加 1 个辅助数据文件，共 1~2 个文件），避免跨多文件漏写组件或类型同名冲突！TypeScript 的 \`type\` / \`interface\` 命名请加 \`Item\` / \`Props\` / \`Data\` 后缀（如 \`TileData\`），切勿与组件函数同名！
+3. **严禁空壳占位代码（生死红线！）**：**绝对禁止**在函数里写 \`// 实现移动逻辑\`、\`// 初始化游戏逻辑\`、\`// TODO\`、\`// 此处省略\` 等未实现的空注释！所有业务逻辑和算法（例如 2048 游戏的随机生成 2/4 方块、上下左右滑动合并与计分、键盘 ArrowKeys 监听 + 屏幕方向按钮、游戏结束判定与重新开始）**必须 100% 完整实现、打开即可直接操作或游玩**！
+4. 允许使用的 import 仅限：\`"react"\`、\`"lucide-react"\` 以及你本次实际输出的 \`src/\` 相对路径文件。严禁 import 未创建的文件或第三方外部库（recharts、framer-motion 等）。
+5. 数据持久化：用 \`try/catch\` 包裹 \`localStorage\`（注意初始化读取 \`localStorage\` 时做好空值与格式校验，避免 \`null.value\` 空指针崩溃）。
 
-【严格输出格式（仅输出以下 XML 标签）】
-<version_title>简短中文版本标题（例如：Version 1: 极简个人收支记账工作台）</version_title>
+【严格输出格式（必须用 <file path="..."> 包裹每个文件）】
+<version_title>简短中文版本标题（例如：Version 1: 2048 数字合并益智小游戏）</version_title>
 <summary>用 1~3 句亲切自然的中文告诉用户你实现了或修改了哪些核心功能。</summary>
 <highlights>
 - 中文功能亮点 1
@@ -983,26 +980,23 @@ async function runAlexEngineer(params: {
 - 中文功能亮点 3
 </highlights>
 <file path="src/App.tsx">
-// 完整合法的 TypeScript React 代码
+// 完整可运行的 TypeScript React 代码（绝不含省略注释）
 </file>`
     : `You are Alex, Senior Full-Stack Frontend Engineer on the Atoms AI team.
-You build high-craft, genuinely interactive, production-grade React + TypeScript + Tailwind CSS web applications that run immediately inside our browser sandbox.
+You build high-craft, 100% complete, genuinely interactive, zero-error React + TypeScript + Tailwind CSS web applications.
 
 STRICT LANGUAGE RULE:
 The user wrote in **English**. Write \`<version_title>\`, \`<summary>\`, \`<highlights>\`, and all generated UI copy inside the React app in **English**.
 
 STRICT SANDBOX RULES (CRITICAL FOR ZERO ERRORS):
-1. Entry file MUST be \`src/App.tsx\` with \`export default function App()\`.
-2. Modular files: organize code cleanly into 2 to 4 files (e.g. \`src/data/*.ts\`, \`src/components/*.tsx\`, \`src/App.tsx\`). When editing an existing app, you ONLY need to output the \`<file path="...">\` blocks that changed or were added. Never use "// ... rest of code" placeholders!
-3. Allowed imports ONLY:
-   - \`import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";\`
-   - \`import { IconName, ... } from "lucide-react";\`
-   - Relative imports to other files in \`src/\` (e.g. \`import { Card } from "./components/Card";\`)
-   - DO NOT import external npm libraries like framer-motion, recharts, axios, or radix-ui. Build charts/modals/tabs natively with SVG + Tailwind CSS!
-4. Pre-populate realistic sample data, make every control genuinely functional, and persist state in \`localStorage\` wrapped in \`try/catch\`.
+1. Entry file MUST be \`src/App.tsx\` with \`export default function App()\`. NEVER generate \`src/index.tsx\` or \`src/main.tsx\`.
+2. Cohesive structure: prefer keeping components, types, and complete business/game logic in 1 to 2 cohesive files (\`src/App.tsx\` + optional helper) to prevent missing cross-file imports. Suffix TypeScript types/interfaces with \`Item\`/\`Data\`/\`Props\` so they never collide with component names.
+3. ZERO STUBS OR PLACEHOLDERS: NEVER leave \`// TODO\`, \`// implement logic here\`, or \`// ... rest of code\` comments! Every algorithm, keyboard/click handler, filter, form, or game loop MUST be 100% implemented and immediately functional.
+4. Allowed imports ONLY: \`"react"\`, \`"lucide-react"\`, and relative \`src/\` files that actually exist in the project. Never import uninstalled npm libraries.
+5. Persist stateful data safely in \`localStorage\` wrapped in \`try/catch\` with defensive null checks.
 
 OUTPUT FORMAT (STRICT XML TAGS):
-<version_title>Short milestone title (e.g. Version 1: Interactive Finance Cockpit)</version_title>
+<version_title>Short milestone title (e.g. Version 1: Interactive 2048 Puzzle)</version_title>
 <summary>Friendly 1-3 sentence English summary of what you built or updated.</summary>
 <highlights>
 - Highlight 1
@@ -1103,8 +1097,8 @@ OUTPUT FORMAT (STRICT XML TAGS):
     { temperature: 0.3, maxTokens: 8192, signal }
   );
 
-  const parsed = parseXmlFileBlocks(rawOutput);
-  const generatedPaths = Object.keys(parsed.files);
+  let parsed = parseXmlFileBlocks(rawOutput, existingFiles);
+  let generatedPaths = Object.keys(parsed.files);
 
   if (generatedPaths.length === 0) {
     const conversationalMsg = await appendChatMessage({
@@ -1122,15 +1116,92 @@ OUTPUT FORMAT (STRICT XML TAGS):
     return;
   }
 
-  const mergedFiles: Record<string, string> = {
-    ...existingFiles,
+  // Filter out any legacy ignored entry boilerplate files
+  const cleanExisting: Record<string, string> = {};
+  for (const [k, v] of Object.entries(existingFiles)) {
+    if (!isIgnoredEntryBoilerplate(k)) cleanExisting[k] = v;
+  }
+
+  let mergedFiles: Record<string, string> = {
+    ...cleanExisting,
     ...parsed.files,
   };
 
-  const entryFile = mergedFiles["src/App.tsx"]
+  let entryFile = mergedFiles["src/App.tsx"]
     ? "src/App.tsx"
     : Object.keys(mergedFiles).find((k) => k.endsWith("App.tsx")) ||
       generatedPaths[0];
+
+  // SERVER-SIDE PRE-FLIGHT COMPILE & LINK VALIDATION + AUTO-REPAIR LOOP!
+  const preflightErrors = validateGeneratedProject(mergedFiles, entryFile);
+  if (preflightErrors.length > 0) {
+    for (const st of activeSteps) st.status = "done";
+    activeSteps.push({
+      id: "ax-preflight-fix",
+      label: isZh
+        ? `静态编译预检发现 ${preflightErrors.length} 处问题，正在自动自愈修复...`
+        : `Pre-flight check caught ${preflightErrors.length} issue(s), auto-repairing...`,
+      status: "running",
+    });
+    emit({
+      type: "agent_status",
+      agentId: "alex",
+      statusText: isZh
+        ? "Alex 正在自动修正编译引用与完整逻辑..."
+        : "Alex is auto-fixing compile & import issues...",
+      steps: [...activeSteps],
+    });
+
+    const repairOutput = await streamChat(
+      [
+        { role: "system", content: systemPrompt },
+        {
+          role: "user",
+          content: [
+            isZh
+              ? `你刚才生成的代码在沙盒预编译检查中发现了以下问题，请立即输出修正后的完整 <file path="..."> 代码块（建议合并收敛到 src/App.tsx，确保零编译错误、无缺失引用且所有游戏/交互逻辑 100% 完整实现）：`
+              : `Your generated code failed pre-flight sandbox compilation with the following issues. Immediately output corrected, complete <file path="..."> block(s) (consolidate cleanly into src/App.tsx if needed, with zero compile errors and 100% working logic):`,
+            preflightErrors.map((e, i) => `${i + 1}. ${e}`).join("\n"),
+            `=== CURRENT DRAFT FILES ===\n${serializeCurrentFiles(mergedFiles)}`,
+          ].join("\n\n"),
+        },
+      ],
+      llmConfig,
+      () => {},
+      { temperature: 0.2, maxTokens: 8192, signal }
+    );
+
+    const repairedParsed = parseXmlFileBlocks(repairOutput, mergedFiles);
+    if (Object.keys(repairedParsed.files).length > 0) {
+      mergedFiles = {
+        ...mergedFiles,
+        ...repairedParsed.files,
+      };
+      // Prune broken orphan child files if src/App.tsx no longer imports them
+      const appSrc = mergedFiles["src/App.tsx"] || "";
+      for (const fileKey of Object.keys(mergedFiles)) {
+        if (fileKey === "src/App.tsx" || fileKey.endsWith(".css")) continue;
+        const shortBase = fileKey
+          .replace(/^src\//, "")
+          .replace(/\.(tsx|ts|jsx|js)$/, "");
+        if (!appSrc.includes(shortBase)) {
+          delete mergedFiles[fileKey];
+        }
+      }
+      parsed = {
+        summary: repairedParsed.summary || parsed.summary,
+        versionTitle: repairedParsed.versionTitle || parsed.versionTitle,
+        highlights: repairedParsed.highlights.length
+          ? repairedParsed.highlights
+          : parsed.highlights,
+        files: mergedFiles,
+      };
+      generatedPaths = Object.keys(mergedFiles);
+      entryFile = mergedFiles["src/App.tsx"]
+        ? "src/App.tsx"
+        : generatedPaths[0];
+    }
+  }
 
   const nextVerNum = (project.versions[0]?.versionNumber ?? 0) + 1;
   const cleanTitle = parsed.versionTitle.toLowerCase().startsWith("version")

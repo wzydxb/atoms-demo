@@ -27,7 +27,7 @@ const PROVIDER_PRESETS = [
   {
     name: "Zhipu GLM-4-Flash (Free)",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    model: "glm-4-flash",
+    model: "glm-4-flash-250414",
   },
   {
     name: "DeepSeek",

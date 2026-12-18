@@ -1,4 +1,5 @@
 import { CustomLlmConfig } from "./types";
+import { isIgnoredEntryBoilerplate } from "./code-validator";
 
 export interface ResolvedLlmConfig {
   apiKey: string;
@@ -17,10 +18,15 @@ export function resolveLlmConfig(custom?: CustomLlmConfig): ResolvedLlmConfig {
     process.env.OPENAI_BASE_URL?.trim() ||
     "https://api.deepseek.com/v1";
   const baseUrl = rawBase.replace(/\/+$/, "");
-  const model =
+  let model =
     custom?.model?.trim() ||
     process.env.OPENAI_MODEL?.trim() ||
-    "deepseek-chat";
+    "glm-4-flash-250414";
+
+  // Automatically upgrade legacy Zhipu free model ID to the much stronger 250414 free release
+  if (baseUrl.includes("bigmodel.cn") && model === "glm-4-flash") {
+    model = "glm-4-flash-250414";
+  }
 
   return {
     apiKey,
@@ -161,7 +167,10 @@ export function extractJsonObject<T>(raw: string, fallback: T): T {
   }
 }
 
-export function parseXmlFileBlocks(raw: string): {
+export function parseXmlFileBlocks(
+  raw: string,
+  existingFiles?: Record<string, string>
+): {
   summary: string;
   versionTitle: string;
   highlights: string[];
@@ -173,17 +182,45 @@ export function parseXmlFileBlocks(raw: string): {
 
   while ((match = fileRegex.exec(raw)) !== null) {
     const filePath = match[1].trim().replace(/^\/+/, "");
+    if (isIgnoredEntryBoilerplate(filePath)) continue;
     let content = match[2];
-    // Strip accidental markdown fence inside <file> if model wrapped it
-    content = content.replace(/^\s*```[a-zA-Z]*\n/, "").replace(/\n```\s*$/, "");
+    content = content
+      .replace(/^\s*```[a-zA-Z]*\n/, "")
+      .replace(/\n```\s*$/, "");
     files[filePath] = content.trim() + "\n";
   }
 
-  // Fallback if model emitted a single ```tsx code block without <file> tags
+  // Safe fallback if model emitted a single ```tsx code block without <file> tags
   if (Object.keys(files).length === 0) {
-    const codeFence = raw.match(/```(?:tsx|jsx|typescript|javascript)\s*([\s\S]*?)```/i);
-    if (codeFence && codeFence[1].includes("export default")) {
-      files["src/App.tsx"] = codeFence[1].trim() + "\n";
+    const codeFence = raw.match(
+      /```(?:tsx|jsx|typescript|javascript)\s*([\s\S]*?)```/i
+    );
+    if (codeFence && codeFence[1].includes("export ")) {
+      const code = codeFence[1].trim() + "\n";
+      const definesApp =
+        /(?:function|const|class)\s+App\b/.test(code) ||
+        !existingFiles ||
+        Object.keys(existingFiles).length === 0;
+
+      if (definesApp) {
+        files["src/App.tsx"] = code;
+      } else if (existingFiles) {
+        // Match component name against existing file basename so we never clobber src/App.tsx!
+        const matchedExisting = Object.keys(existingFiles).find((p) => {
+          const base = p
+            .split("/")
+            .pop()
+            ?.replace(/\.(tsx|ts|jsx|js)$/, "");
+          return (
+            base &&
+            base !== "App" &&
+            new RegExp(`(?:function|const|class)\\s+${base}\\b`).test(code)
+          );
+        });
+        if (matchedExisting) {
+          files[matchedExisting] = code;
+        }
+      }
     }
   }
 

@@ -3,6 +3,11 @@
 import React from "react";
 import * as Babel from "@babel/standalone";
 import * as LucideIcons from "lucide-react";
+import {
+  isIgnoredEntryBoilerplate,
+  resolveVirtualFile,
+  sanitizeTypeScriptSource,
+} from "./code-validator";
 
 // Safe Proxy around lucide-react so hallucinated icon names never crash React!
 const FallbackIcon: React.FC<{ className?: string; size?: number | string }> = ({
@@ -33,49 +38,6 @@ const SafeLucideProxy = new Proxy(LucideIcons as Record<string, unknown>, {
   },
 });
 
-function normalizePath(pathStr: string): string {
-  const parts = pathStr.replace(/^\/+/, "").split("/");
-  const stack: string[] = [];
-  for (const part of parts) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      stack.pop();
-    } else {
-      stack.push(part);
-    }
-  }
-  return stack.join("/");
-}
-
-function resolveVirtualFile(
-  specifier: string,
-  fromFile: string,
-  files: Record<string, string>
-): string | null {
-  let candidateBase = specifier;
-  if (specifier.startsWith(".")) {
-    const dir = fromFile.includes("/")
-      ? fromFile.slice(0, fromFile.lastIndexOf("/"))
-      : "";
-    candidateBase = normalizePath(dir ? `${dir}/${specifier}` : specifier);
-  } else if (specifier.startsWith("@/")) {
-    candidateBase = normalizePath(`src/${specifier.slice(2)}`);
-  } else if (specifier.startsWith("src/")) {
-    candidateBase = normalizePath(specifier);
-  } else {
-    return null;
-  }
-
-  const extensions = ["", ".tsx", ".ts", ".jsx", ".js", ".css", "/index.tsx", "/index.ts"];
-  for (const ext of extensions) {
-    const full = candidateBase + ext;
-    if (Object.prototype.hasOwnProperty.call(files, full)) {
-      return full;
-    }
-  }
-  return null;
-}
-
 export interface CompileResult {
   Component: React.ComponentType | null;
   cssContents: string[];
@@ -86,7 +48,9 @@ export function compileVirtualProject(
   files: Record<string, string>,
   entryFile = "src/App.tsx"
 ): CompileResult {
-  const fileKeys = Object.keys(files);
+  const fileKeys = Object.keys(files).filter(
+    (k) => !isIgnoredEntryBoilerplate(k)
+  );
   if (fileKeys.length === 0) {
     return { Component: null, cssContents: [], error: null };
   }
@@ -105,19 +69,21 @@ export function compileVirtualProject(
 
   const transpiledCache: Record<string, string> = {};
   try {
-    for (const [filePath, source] of Object.entries(files)) {
+    for (const filePath of fileKeys) {
+      const source = files[filePath];
       if (filePath.endsWith(".css")) continue;
       if (filePath.endsWith(".json")) {
         transpiledCache[filePath] = `module.exports = ${source};`;
         continue;
       }
-      // Force .tsx virtual filename so JSX inside .ts/.js never fails to parse
+
+      const sanitized = sanitizeTypeScriptSource(source);
       const virtualName =
         filePath.endsWith(".tsx") || filePath.endsWith(".jsx")
           ? filePath
           : `${filePath}.tsx`;
 
-      const result = Babel.transform(source, {
+      const result = Babel.transform(sanitized, {
         filename: `/${virtualName}`,
         presets: [
           ["env", { modules: "commonjs" }],
@@ -128,7 +94,10 @@ export function compileVirtualProject(
       transpiledCache[filePath] = result?.code || "";
     }
 
-    const moduleExportsCache: Record<string, { exports: Record<string, unknown> }> = {};
+    const moduleExportsCache: Record<
+      string,
+      { exports: Record<string, unknown> }
+    > = {};
 
     const evaluateModule = (targetPath: string): Record<string, unknown> => {
       if (moduleExportsCache[targetPath]) {
@@ -166,6 +135,30 @@ export function compileVirtualProject(
         compiledCode
       );
       fn(customRequire, mod, mod.exports, React);
+
+      // Auto-bridge default <-> named component exports so `import Board` and `import { Board }` both work!
+      const baseName = targetPath
+        .split("/")
+        .pop()
+        ?.replace(/\.(tsx|ts|jsx|js)$/, "");
+      const exportedFns = Object.entries(mod.exports).filter(
+        ([k, v]) => k !== "__esModule" && typeof v === "function"
+      );
+      if (!mod.exports.default) {
+        const matchByName = baseName ? mod.exports[baseName] : undefined;
+        if (typeof matchByName === "function") {
+          mod.exports.default = matchByName;
+        } else if (exportedFns.length === 1) {
+          mod.exports.default = exportedFns[0][1];
+        }
+      } else if (
+        baseName &&
+        !(baseName in mod.exports) &&
+        typeof mod.exports.default === "function"
+      ) {
+        mod.exports[baseName] = mod.exports.default;
+      }
+
       return mod.exports;
     };
 
@@ -248,7 +241,7 @@ export class SandboxErrorBoundary extends React.Component<
               {this.state.error.message}
             </pre>
             <p className="text-xs text-slate-500 mt-3">
-              Click <strong>Resolve with Alex</strong> in the left Project Chat to automatically fix this issue.
+              Click <strong>Resolve</strong> in the left Project Chat to automatically fix this issue.
             </p>
           </div>
         </div>
