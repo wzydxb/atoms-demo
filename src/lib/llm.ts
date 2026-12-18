@@ -36,6 +36,119 @@ export function resolveLlmConfig(custom?: CustomLlmConfig): ResolvedLlmConfig {
   };
 }
 
+export interface RaceContenderSpec {
+  laneId: "A" | "B";
+  model: string;
+  modelLabel: string;
+  styleLabelZh: string;
+  styleLabelEn: string;
+  styleDirectiveZh: string;
+  styleDirectiveEn: string;
+  temperature: number;
+}
+
+/**
+ * Resolves 2 distinct parallel contenders for Race Mode based on the active provider.
+ * On Zhipu BigModel, dispatches two distinct production models (`glm-4-air-250414` vs `glm-4-flashx`)
+ * which have separate concurrency buckets so they execute 100% simultaneously!
+ */
+export function resolveRaceContenders(
+  baseConfig: ResolvedLlmConfig
+): [RaceContenderSpec, RaceContenderSpec] {
+  const base = baseConfig.baseUrl.toLowerCase();
+
+  if (base.includes("bigmodel.cn")) {
+    return [
+      {
+        laneId: "A",
+        model: "glm-4-air-250414",
+        modelLabel: "GLM-4-Air",
+        styleLabelZh: "极简清爽现代风",
+        styleLabelEn: "Clean Minimalist SaaS",
+        styleDirectiveZh:
+          "视觉方案 A（极简清爽现代风）：采用明亮纯白与浅灰画布（#F8FAFC）、电光蓝主色调（#3B66F5）、精致大圆角卡片与清晰的信息层级布局。",
+        styleDirectiveEn:
+          "Design Direction A (Clean Minimalist SaaS): Use a crisp light canvas (#F8FAFC), electric blue accents (#3B66F5), airy rounded-2xl cards, and clean hierarchy.",
+        temperature: 0.3,
+      },
+      {
+        laneId: "B",
+        model: "glm-4-flashx",
+        modelLabel: "GLM-4-FlashX",
+        styleLabelZh: "高对比 Bento 驾驶舱",
+        styleLabelEn: "Vibrant Bento Cockpit",
+        styleDirectiveZh:
+          "视觉方案 B（高对比 Bento 驾驶舱风）：采用富有视觉冲击力的渐变头部或深浅对比 Bento 网格布局（紫靛/翡翠撞色点缀），突出核心数据仪表与紧凑快捷操作。",
+        styleDirectiveEn:
+          "Design Direction B (Vibrant Bento Cockpit): Use a bold Bento grid layout with rich indigo/emerald contrast accents, prominent KPI gauges, and tactile controls.",
+        temperature: 0.45,
+      },
+    ];
+  }
+
+  if (base.includes("openrouter.ai")) {
+    const primaryModel = baseConfig.model || "anthropic/claude-3.7-sonnet";
+    const secondaryModel =
+      primaryModel.includes("deepseek")
+        ? "google/gemini-2.5-flash"
+        : "deepseek/deepseek-chat";
+    return [
+      {
+        laneId: "A",
+        model: primaryModel,
+        modelLabel: primaryModel.split("/").pop() || "Model A",
+        styleLabelZh: "极简现代画布",
+        styleLabelEn: "Clean Minimalist Studio",
+        styleDirectiveZh:
+          "视觉方案 A：明亮清爽浅色现代风格，突出留白与优雅排版。",
+        styleDirectiveEn:
+          "Design Direction A: Clean light studio aesthetic with generous whitespace.",
+        temperature: 0.3,
+      },
+      {
+        laneId: "B",
+        model: secondaryModel,
+        modelLabel: secondaryModel.split("/").pop() || "Model B",
+        styleLabelZh: "高对比 Bento 卡片",
+        styleLabelEn: "Bold Bento Grid",
+        styleDirectiveZh:
+          "视觉方案 B：高对比 Bento 模块化网格布局，强化数据可视化与紧凑交互。",
+        styleDirectiveEn:
+          "Design Direction B: High-contrast Bento modular grid with rich visual widgets.",
+        temperature: 0.45,
+      },
+    ];
+  }
+
+  // Generic OpenAI-compatible provider: run parallel architectural & design variants
+  return [
+    {
+      laneId: "A",
+      model: baseConfig.model,
+      modelLabel: `${baseConfig.model} · Alpha`,
+      styleLabelZh: "极简清爽现代风",
+      styleLabelEn: "Minimalist Light UI",
+      styleDirectiveZh:
+        "视觉方案 A（极简清爽现代风）：明亮浅色卡片画布，突出简洁优雅的直觉式交互。",
+      styleDirectiveEn:
+        "Design Direction A (Minimalist Light UI): Airy light canvas with intuitive minimal controls.",
+      temperature: 0.25,
+    },
+    {
+      laneId: "B",
+      model: baseConfig.model,
+      modelLabel: `${baseConfig.model} · Beta`,
+      styleLabelZh: "暗夜赛博驾驶舱",
+      styleLabelEn: "Dark Cyber Cockpit",
+      styleDirectiveZh:
+        "视觉方案 B（暗夜高对比驾驶舱风）：采用深邃暗色系背景（bg-slate-950/900）搭配霓虹蓝紫高亮边框与仪表盘式紧凑网格布局，与方案 A 形成鲜明风格对比。",
+      styleDirectiveEn:
+        "Design Direction B (Dark Cyber Cockpit): Sleek dark-mode slate-950 surface with glowing indigo/emerald accents and a compact dashboard layout.",
+      temperature: 0.55,
+    },
+  ];
+}
+
 export interface LlmMessage {
   role: "system" | "user" | "assistant";
   content: string;

@@ -208,7 +208,6 @@ export async function runMultiAgentTurn(
 
   const mentioned = detectMentionedAgent(input.prompt);
   const existingFiles = project.currentVersion?.files || {};
-  const hasExistingApp = Object.keys(existingFiles).length > 0;
   const themeObj =
     THEME_PRESETS.find((t) => t.id === project.theme) || THEME_PRESETS[0];
 

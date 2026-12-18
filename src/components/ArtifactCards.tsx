@@ -13,8 +13,10 @@ import {
   Globe,
   AlertTriangle,
   Wrench,
+  Trophy,
+  Columns2,
 } from "lucide-react";
-import { AgentStep, ArtifactCard } from "@/lib/types";
+import { AgentStep, ArtifactCard, RaceArtifact } from "@/lib/types";
 import { useI18n } from "@/lib/i18n";
 
 export function StepsAccordion({
@@ -79,18 +81,22 @@ export function StepsAccordion({
 
 export function ArtifactRenderer({
   artifact,
+  messageId,
   versionId,
   isCurrentVersion,
   onRevertVersion,
   onOpenCodeTab,
   onResolveError,
+  onOpenRaceComparison,
 }: {
   artifact: ArtifactCard;
+  messageId?: string;
   versionId?: string;
   isCurrentVersion?: boolean;
   onRevertVersion?: (versionId: string) => void;
   onOpenCodeTab?: () => void;
   onResolveError?: (errMessage: string, stack?: string) => void;
+  onOpenRaceComparison?: (race: RaceArtifact, messageId?: string) => void;
 }) {
   const { locale, t } = useI18n();
 
@@ -301,6 +307,64 @@ export function ArtifactRenderer({
             ))}
           </ul>
         )}
+      </div>
+    );
+  }
+
+  if (artifact.type === "race_result") {
+    return (
+      <div className="mt-2.5 rounded-2xl border border-violet-200 bg-gradient-to-b from-violet-50/60 to-white p-3.5 shadow-2xs">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800">
+            <Trophy className="w-3 h-3" />
+            {t("raceCardBadge")}
+          </span>
+          {onOpenRaceComparison && (
+            <button
+              type="button"
+              onClick={() => onOpenRaceComparison(artifact, messageId)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 hover:bg-violet-100/70 px-2.5 py-0.5 rounded-lg transition cursor-pointer"
+            >
+              <Columns2 className="w-3 h-3" />
+              {t("raceReopenBtn")}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {artifact.candidates.map((cand) => {
+            const isWinner = artifact.selectedLaneId === cand.laneId;
+            return (
+              <div
+                key={cand.laneId}
+                className={`rounded-xl border p-2.5 text-xs ${
+                  isWinner
+                    ? "border-emerald-300 bg-emerald-50/60"
+                    : "border-slate-200/80 bg-slate-50/70"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <span className="font-bold text-slate-900 truncate">
+                    {cand.laneId} · {cand.modelLabel}
+                  </span>
+                  {isWinner && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">
+                      🏆
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-500 truncate">
+                  {locale === "zh" ? cand.styleLabelZh : cand.styleLabelEn}
+                </div>
+                {cand.durationMs && (
+                  <div className="text-[10px] font-mono text-slate-400 mt-1">
+                    ⚡ {(cand.durationMs / 1000).toFixed(1)}s
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
     );
   }

@@ -31,11 +31,15 @@ import {
   ChatMessage,
   CustomLlmConfig,
   ProjectDetail,
+  RaceArtifact,
+  RaceCandidate,
   VisualEditPin,
   WorkspaceMode,
 } from "@/lib/types";
 import { StreamEvent } from "@/lib/agent-orchestrator";
+import { RaceStreamEvent } from "@/lib/race-orchestrator";
 import { AppViewer } from "@/components/AppViewer";
+import { RaceArena } from "@/components/RaceArena";
 import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { PromptComposer } from "@/components/PromptComposer";
 import { ArtifactRenderer, StepsAccordion } from "@/components/ArtifactCards";
@@ -133,7 +137,18 @@ export default function ProjectWorkspacePage() {
   const [mode, setMode] = useState<WorkspaceMode>("team");
   const [intent, setIntent] = useState<BuildIntent>("build");
   const [deepResearch, setDeepResearch] = useState(false);
+  const [raceMode, setRaceMode] = useState(false);
   const [visualPins, setVisualPins] = useState<VisualEditPin[]>([]);
+
+  // Active Race Arena state (when streaming a race or comparing candidates)
+  const [activeRace, setActiveRace] = useState<{
+    candidates: RaceCandidate[];
+    messageId?: string;
+    selectedLaneId?: "A" | "B";
+  } | null>(null);
+  const [selectingWinnerLane, setSelectingWinnerLane] = useState<
+    "A" | "B" | null
+  >(null);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [liveStatus, setLiveStatus] = useState<{
@@ -328,6 +343,153 @@ export default function ProjectWorkspacePage() {
     [projectId, isStreaming, mode, intent, deepResearch, locale]
   );
 
+  const sendRaceTurn = useCallback(
+    async (promptText: string) => {
+      if (isStreaming || !promptText.trim()) return;
+      setStreamError(null);
+      setIsStreaming(true);
+      setActiveTab("preview");
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const latestCustomLlm = loadSavedLlmConfig();
+
+      try {
+        const res = await fetch(`/api/projects/${projectId}/race`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: promptText,
+            customLlm: latestCustomLlm,
+            locale,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok || !res.body) {
+          throw new Error(`Race request failed (${res.status})`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const chunks = buffer.split("\n\n");
+          buffer = chunks.pop() || "";
+
+          for (const chunk of chunks) {
+            const line = chunk.trim();
+            if (!line.startsWith("data:")) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+
+            const evt = JSON.parse(rawJson) as RaceStreamEvent;
+
+            if (evt.type === "race_init") {
+              setActiveRace({
+                candidates: evt.candidates,
+              });
+            } else if (evt.type === "race_lane_progress") {
+              setActiveRace((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      candidates: prev.candidates.map((c) =>
+                        c.laneId === evt.laneId
+                          ? { ...c, charsStreamed: evt.chars }
+                          : c
+                      ),
+                    }
+                  : prev
+              );
+            } else if (evt.type === "race_lane_done") {
+              setActiveRace((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      candidates: prev.candidates.map((c) =>
+                        c.laneId === evt.candidate.laneId ? evt.candidate : c
+                      ),
+                    }
+                  : prev
+              );
+            } else if (evt.type === "message_saved") {
+              setProject((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      messages: [...prev.messages, evt.message],
+                    }
+                  : prev
+              );
+              if (evt.message.artifact?.type === "race_result") {
+                const raceArt = evt.message.artifact;
+                setActiveRace({
+                  candidates: raceArt.candidates,
+                  messageId: evt.message.id,
+                  selectedLaneId: raceArt.selectedLaneId,
+                });
+              }
+            } else if (evt.type === "project_updated") {
+              setProject((prev) =>
+                prev ? { ...prev, ...evt.project } : prev
+              );
+              setTitleDraft(evt.project.title);
+            } else if (evt.type === "error") {
+              setStreamError({
+                message: evt.message,
+                missingKey: evt.missingKey,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        if ((err as Error)?.name !== "AbortError") {
+          setStreamError({
+            message:
+              err instanceof Error
+                ? err.message
+                : "Race stream interrupted.",
+          });
+        }
+      } finally {
+        setIsStreaming(false);
+        abortRef.current = null;
+      }
+    },
+    [projectId, isStreaming, locale]
+  );
+
+  const handlePickRaceWinner = async (candidate: RaceCandidate) => {
+    if (!project || selectingWinnerLane) return;
+    setSelectingWinnerLane(candidate.laneId);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/race/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          candidate,
+          messageId: activeRace?.messageId,
+          locale,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setProject(data.project);
+        setActiveRace(null);
+        setRaceMode(false);
+        setActiveTab("preview");
+      }
+    } finally {
+      setSelectingWinnerLane(null);
+    }
+  };
+
   useEffect(() => {
     fetchProject().then((loaded) => {
       if (!loaded || autoStartedRef.current) return;
@@ -341,16 +503,21 @@ export default function ProjectWorkspacePage() {
           if (parsed.mode) setMode(parsed.mode);
           if (parsed.intent) setIntent(parsed.intent);
           if (parsed.deepResearch) setDeepResearch(true);
-          sendTurn({
-            prompt: parsed.prompt,
-            overrideMode: parsed.mode,
-            overrideIntent: parsed.intent,
-            overrideResearch: parsed.deepResearch,
-          });
+          if (parsed.raceMode) {
+            setRaceMode(true);
+            sendRaceTurn(parsed.prompt);
+          } else {
+            sendTurn({
+              prompt: parsed.prompt,
+              overrideMode: parsed.mode,
+              overrideIntent: parsed.intent,
+              overrideResearch: parsed.deepResearch,
+            });
+          }
         } catch {}
       }
     });
-  }, [fetchProject, projectId, sendTurn]);
+  }, [fetchProject, projectId, sendTurn, sendRaceTurn]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -828,6 +995,7 @@ export default function ProjectWorkspacePage() {
                     {msg.artifact && (
                       <ArtifactRenderer
                         artifact={msg.artifact}
+                        messageId={msg.id}
                         versionId={msg.versionId}
                         isCurrentVersion={
                           Boolean(msg.versionId) &&
@@ -835,6 +1003,17 @@ export default function ProjectWorkspacePage() {
                         }
                         onRevertVersion={handleRevert}
                         onOpenCodeTab={() => setActiveTab("code")}
+                        onOpenRaceComparison={(
+                          race: RaceArtifact,
+                          msgId?: string
+                        ) => {
+                          setActiveTab("preview");
+                          setActiveRace({
+                            candidates: race.candidates,
+                            messageId: msgId,
+                            selectedLaneId: race.selectedLaneId,
+                          });
+                        }}
                         onResolveError={(errMsg, stack) =>
                           sendTurn({
                             prompt:
@@ -954,6 +1133,8 @@ export default function ProjectWorkspacePage() {
               onIntentChange={setIntent}
               deepResearch={deepResearch}
               onDeepResearchChange={setDeepResearch}
+              raceMode={raceMode}
+              onRaceModeChange={setRaceMode}
               theme={project.theme}
               onThemeChange={handleThemeChange}
               visualPins={visualPins}
@@ -961,20 +1142,40 @@ export default function ProjectWorkspacePage() {
                 setVisualPins(visualPins.filter((_, i) => i !== idx))
               }
               disabled={isStreaming}
-              onSubmit={(promptText) =>
-                sendTurn({
-                  prompt: promptText,
-                  pins: visualPins.length > 0 ? visualPins : undefined,
-                })
-              }
+              onSubmit={(promptText) => {
+                if (raceMode && visualPins.length === 0) {
+                  sendRaceTurn(promptText);
+                } else {
+                  sendTurn({
+                    prompt: promptText,
+                    pins: visualPins.length > 0 ? visualPins : undefined,
+                  });
+                }
+              }}
             />
           </div>
         </aside>
 
         {/* RIGHT PANE */}
         <main className="flex-1 h-full overflow-hidden relative bg-[#F3F4F6]">
+          {activeTab === "preview" && activeRace && (
+            <RaceArena
+              candidates={activeRace.candidates}
+              selectedLaneId={activeRace.selectedLaneId}
+              isStreaming={isStreaming}
+              selectingLane={selectingWinnerLane}
+              canClose={Boolean(project.currentVersion)}
+              onClose={() => setActiveRace(null)}
+              onPickWinner={handlePickRaceWinner}
+            />
+          )}
+
           <div
-            className={activeTab === "preview" ? "h-full w-full" : "hidden"}
+            className={
+              activeTab === "preview" && !activeRace
+                ? "h-full w-full"
+                : "hidden"
+            }
           >
             <AppViewer
               files={currentFiles}

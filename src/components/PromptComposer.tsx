@@ -13,6 +13,7 @@ import {
   ChevronDown,
   Pin,
   X,
+  Trophy,
 } from "lucide-react";
 import { AGENT_LIST, THEME_PRESETS } from "@/lib/agents";
 import { BuildIntent, VisualEditPin, WorkspaceMode } from "@/lib/types";
@@ -26,6 +27,8 @@ interface PromptComposerProps {
   onIntentChange: (intent: BuildIntent) => void;
   deepResearch: boolean;
   onDeepResearchChange: (val: boolean) => void;
+  raceMode?: boolean;
+  onRaceModeChange?: (val: boolean) => void;
   theme: string;
   onThemeChange: (theme: string) => void;
   visualPins?: VisualEditPin[];
@@ -43,6 +46,8 @@ export function PromptComposer({
   onIntentChange,
   deepResearch,
   onDeepResearchChange,
+  raceMode = false,
+  onRaceModeChange,
   theme,
   onThemeChange,
   visualPins = [],
@@ -190,6 +195,36 @@ export function PromptComposer({
             </button>
           </div>
 
+          {/* Race Mode Switch (Multi-Model Parallel Generation) */}
+          {onRaceModeChange && (
+            <div className="flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-slate-50">
+              <div className="flex items-center gap-2.5">
+                <Trophy className="w-4 h-4 text-violet-600" />
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    {t("raceMode")}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {t("raceModeDesc")}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onRaceModeChange(!raceMode)}
+                className={`w-10 h-5.5 rounded-full transition p-0.5 cursor-pointer ${
+                  raceMode ? "bg-violet-600" : "bg-slate-300"
+                }`}
+              >
+                <div
+                  className={`w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform ${
+                    raceMode ? "translate-x-4.5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          )}
+
           {/* Deep Research Switch */}
           <div className="flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-slate-50">
             <div className="flex items-center gap-2.5">
@@ -317,6 +352,23 @@ export function PromptComposer({
               </>
             )}
           </button>
+
+          {/* Quick Race Mode Toggle Pill */}
+          {onRaceModeChange && (
+            <button
+              type="button"
+              onClick={() => onRaceModeChange(!raceMode)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                raceMode
+                  ? "bg-violet-600 text-white border-violet-600 shadow-2xs"
+                  : "bg-slate-50 hover:bg-violet-50 text-slate-600 hover:text-violet-700 border-slate-200"
+              }`}
+              title={t("raceModeDesc")}
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              <span>{t("raceMode")}</span>
+            </button>
+          )}
 
           {deepResearch && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">

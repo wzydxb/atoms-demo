@@ -120,6 +120,7 @@ export function AppViewer({
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
+      if (e.source !== iframeRef.current?.contentWindow) return;
       const data = e.data;
       if (!data || typeof data !== "object") return;
 

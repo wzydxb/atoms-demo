@@ -717,6 +717,17 @@ export async function publishProject(
   };
 }
 
+export async function updateMessageArtifact(
+  messageId: string,
+  artifact: ChatMessage["artifact"]
+): Promise<void> {
+  const db = await ensureDbInitialized();
+  await db.execute({
+    sql: "UPDATE chat_messages SET artifact_json = ? WHERE id = ?",
+    args: [artifact ? JSON.stringify(artifact) : null, messageId],
+  });
+}
+
 export async function deleteProject(projectId: string): Promise<boolean> {
   const db = await ensureDbInitialized();
   const check = await db.execute({

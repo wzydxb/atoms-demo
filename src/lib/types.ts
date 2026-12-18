@@ -83,13 +83,38 @@ export interface IssueReportArtifact {
   resolved?: boolean;
 }
 
+export interface RaceCandidate {
+  laneId: "A" | "B";
+  model: string;
+  modelLabel: string;
+  styleLabelZh: string;
+  styleLabelEn: string;
+  status: "streaming" | "ready" | "error";
+  charsStreamed?: number;
+  durationMs?: number;
+  versionTitle?: string;
+  summary?: string;
+  highlights?: string[];
+  files?: Record<string, string>;
+  errorMessage?: string;
+}
+
+export interface RaceArtifact {
+  type: "race_result";
+  prompt: string;
+  candidates: RaceCandidate[];
+  selectedLaneId?: "A" | "B";
+  selectedVersionId?: string;
+}
+
 export type ArtifactCard =
   | PrdArtifact
   | ArchitectureArtifact
   | CodeDiffArtifact
   | ResearchArtifact
   | SeoArtifact
-  | IssueReportArtifact;
+  | IssueReportArtifact
+  | RaceArtifact;
 
 export interface VisualEditPin {
   id: string;

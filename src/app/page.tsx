@@ -105,6 +105,7 @@ export default function HomePage() {
   const [mode, setMode] = useState<WorkspaceMode>("team");
   const [intent, setIntent] = useState<BuildIntent>("build");
   const [deepResearch, setDeepResearch] = useState(false);
+  const [raceMode, setRaceMode] = useState(false);
   const [theme, setTheme] = useState("atoms-blue");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -153,6 +154,7 @@ export default function HomePage() {
             mode,
             intent,
             deepResearch,
+            raceMode,
           })
         );
         router.push(`/project/${data.project.id}`);
@@ -376,6 +378,8 @@ export default function HomePage() {
               onIntentChange={setIntent}
               deepResearch={deepResearch}
               onDeepResearchChange={setDeepResearch}
+              raceMode={raceMode}
+              onRaceModeChange={setRaceMode}
               theme={theme}
               onThemeChange={setTheme}
               disabled={creating}
