@@ -31,6 +31,10 @@ function RaceSandboxLane({
   const { locale, t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [frameReady, setFrameReady] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewRunning, setPreviewRunning] = useState(false);
+  const [frameNonce, setFrameNonce] = useState(0);
+  const renderSent = useRef(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   // Live stopwatch while streaming
@@ -49,6 +53,12 @@ function RaceSandboxLane({
       if (e.source !== iframeRef.current?.contentWindow) return;
       if (e.data?.type === "ATOMS_SANDBOX_READY") {
         setFrameReady(true);
+      } else if (renderSent.current && e.data?.type === "ATOMS_RUNTIME_ERROR") {
+        setPreviewError(e.data.errorMessage || "Preview failed");
+        setPreviewRunning(false);
+      } else if (renderSent.current && e.data?.type === "ATOMS_RUNTIME_OK") {
+        setPreviewError(null);
+        setPreviewRunning(true);
       }
     };
     window.addEventListener("message", onMessage);
@@ -58,6 +68,9 @@ function RaceSandboxLane({
   // Push candidate files into this lane's sandbox iframe once ready
   useEffect(() => {
     if (!frameReady || candidate.status !== "ready" || !candidate.files) return;
+    renderSent.current = true;
+    setPreviewError(null);
+    setPreviewRunning(false);
     iframeRef.current?.contentWindow?.postMessage(
       {
         type: "ATOMS_RENDER_FILES",
@@ -68,6 +81,22 @@ function RaceSandboxLane({
       "*"
     );
   }, [frameReady, candidate.status, candidate.files]);
+
+  useEffect(() => {
+    if (candidate.status !== "ready") return;
+    const timer = setTimeout(() => {
+      if (!previewRunning) setPreviewError(locale === "zh" ? "预览加载超时，请重新加载。" : "Preview timed out. Reload to try again.");
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [candidate.status, frameNonce, locale, previewRunning]);
+
+  const reloadPreview = () => {
+    renderSent.current = false;
+    setFrameReady(false);
+    setPreviewRunning(false);
+    setPreviewError(null);
+    setFrameNonce((value) => value + 1);
+  };
 
   const isLaneA = candidate.laneId === "A";
   const styleLabel =
@@ -84,7 +113,7 @@ function RaceSandboxLane({
 
   return (
     <div
-      className={`flex flex-col h-full bg-white rounded-2xl border overflow-hidden shadow-sm transition ${
+      className={`flex flex-col h-full min-h-0 bg-white rounded-2xl border overflow-hidden shadow-sm transition ${
         isPicked
           ? "border-emerald-400 ring-2 ring-emerald-400/25"
           : isLaneA
@@ -139,7 +168,7 @@ function RaceSandboxLane({
             <button
               type="button"
               disabled={
-                candidate.status !== "ready" || selectingLane !== null
+                candidate.status !== "ready" || !previewRunning || !!previewError || selectingLane !== null
               }
               onClick={() => onPickWinner(candidate)}
               className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xs transition cursor-pointer disabled:opacity-40 ${
@@ -160,7 +189,22 @@ function RaceSandboxLane({
       </div>
 
       {/* Candidate Sandbox Stage */}
-      <div className="flex-1 relative bg-white overflow-hidden">
+      <div className="flex-1 min-h-0 relative bg-white overflow-hidden">
+        {candidate.status === "ready" && !previewRunning && !previewError && (
+          <div className="absolute inset-0 z-10 bg-white flex items-center justify-center gap-2 text-sm text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            {locale === "zh" ? "正在加载预览…" : "Loading preview…"}
+          </div>
+        )}
+        {candidate.status === "ready" && previewError && (
+          <div className="absolute inset-0 z-20 bg-rose-50 flex flex-col items-center justify-center p-5 gap-3 text-center">
+            <AlertTriangle className="w-6 h-6 text-rose-500" />
+            <p className="text-xs text-rose-800 break-words max-w-full">{previewError}</p>
+            <button type="button" onClick={reloadPreview} className="rounded-lg bg-white border px-3 py-2 text-xs cursor-pointer">
+              {locale === "zh" ? "重新加载预览" : "Reload preview"}
+            </button>
+          </div>
+        )}
         {candidate.status === "streaming" && (
           <div className="absolute inset-0 z-10 bg-gradient-to-b from-slate-50 to-white flex flex-col items-center justify-center p-6 text-center">
             <div
@@ -202,7 +246,9 @@ function RaceSandboxLane({
         )}
 
         <iframe
+          key={frameNonce}
           ref={iframeRef}
+          onLoad={() => iframeRef.current?.contentWindow?.postMessage({ type: "ATOMS_SANDBOX_PING" }, window.location.origin)}
           src="/sandbox-frame"
           title={`Race Lane ${candidate.laneId}`}
           className="w-full h-full border-0 bg-white"
@@ -318,12 +364,13 @@ export function RaceArena({
         <div
           className={`h-full grid gap-3 ${
             viewMode === "split"
-              ? "grid-cols-1 xl:grid-cols-2"
+              ? "grid-cols-1 grid-rows-2 xl:grid-cols-2 xl:grid-rows-1"
               : "grid-cols-1"
           }`}
         >
           {laneA && (viewMode === "split" || viewMode === "A") && (
             <RaceSandboxLane
+              key="A"
               candidate={laneA}
               isPicked={selectedLaneId === "A"}
               selectingLane={selectingLane}
@@ -332,6 +379,7 @@ export function RaceArena({
           )}
           {laneB && (viewMode === "split" || viewMode === "B") && (
             <RaceSandboxLane
+              key="B"
               candidate={laneB}
               isPicked={selectedLaneId === "B"}
               selectingLane={selectingLane}

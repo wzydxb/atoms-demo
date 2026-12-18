@@ -11,13 +11,12 @@ import {
   updateProjectMeta,
 } from "./db";
 import {
-  parseXmlFileBlocks,
   resolveLlmConfig,
   resolveRaceContenders,
-  streamChat,
 } from "./llm";
 import { detectPromptLanguage } from "./agent-orchestrator";
 import { isIgnoredEntryBoilerplate } from "./code-validator";
+import { generateRaceCandidate } from "./race-generation";
 
 export type RaceStreamEvent =
   | {
@@ -87,6 +86,21 @@ export async function runParallelRaceTurn(
     return;
   }
 
+  // 2. Resolve 2 parallel contenders
+  const specs = resolveRaceContenders(baseLlm);
+
+  const initialCandidates: RaceCandidate[] = specs.map((sp) => ({
+    laneId: sp.laneId,
+    model: sp.model,
+    modelLabel: sp.modelLabel,
+    styleLabelZh: sp.styleLabelZh,
+    styleLabelEn: sp.styleLabelEn,
+    status: "streaming",
+    charsStreamed: 0,
+  }));
+  emit({ type: "race_init", candidates: initialCandidates });
+
+
   // 1. Save User Prompt
   const userMsg = await appendChatMessage({
     projectId: project.id,
@@ -110,9 +124,6 @@ export async function runParallelRaceTurn(
       emit({ type: "project_updated", project: updatedProj });
     }
   }
-
-  // 2. Resolve 2 parallel contenders
-  const specs = resolveRaceContenders(baseLlm);
 
   const kickoffText = isZh
     ? `🏁 已启动 **赛马模式（Race Mode）**！正在并行调度 **${specs[0].modelLabel}**（${specs[0].styleLabelZh}）与 **${specs[1].modelLabel}**（${specs[1].styleLabelZh}）同步构建两套候选应用，完成后可在右侧同屏交互试玩并择优采纳。`
@@ -142,16 +153,6 @@ export async function runParallelRaceTurn(
   });
   emit({ type: "message_saved", message: mikeMsg });
 
-  const initialCandidates: RaceCandidate[] = specs.map((sp) => ({
-    laneId: sp.laneId,
-    model: sp.model,
-    modelLabel: sp.modelLabel,
-    styleLabelZh: sp.styleLabelZh,
-    styleLabelEn: sp.styleLabelEn,
-    status: "streaming",
-    charsStreamed: 0,
-  }));
-  emit({ type: "race_init", candidates: initialCandidates });
 
   const existingFiles: Record<string, string> = {};
   for (const [k, v] of Object.entries(project.currentVersion?.files || {})) {
@@ -182,6 +183,8 @@ ${spec.styleDirectiveZh}
 2. 仅输出一个完整高内聚的 \`<file path="src/App.tsx">\`，包含 \`export default function App()\`。严禁引用未创建的文件或第三方外部库（仅允许 import "react" 与 "lucide-react"）。
 3. **严禁空壳占位注释**：绝对禁止写 "// TODO"、"// 实现逻辑" 等未完成代码！所有交互、状态增删筛选、图表或游戏算法必须 100% 完整实现且打开即玩，并用 try/catch 包裹 localStorage 持久化。
 
+4. 保持代码紧凑，控制在 180 行以内，避免大段示例数据。必须在输出预算内完整闭合代码与标签。
+
 【严格输出格式】
 <version_title>${spec.modelLabel}: 简短中文方案标题</version_title>
 <summary>1~2句中文说明本方案的设计特色与实现亮点。</summary>
@@ -203,6 +206,8 @@ STRICT RULES:
 2. Output a single cohesive \`<file path="src/App.tsx">\` with \`export default function App()\`. Only import from \`"react"\` and \`"lucide-react"\`.
 3. ZERO STUBS OR TODOS: Every interactive feature, state reducer, or game loop must be 100% working immediately, with localStorage persistence wrapped in try/catch.
 
+4. Keep code compact, under 180 lines, with small sample data. Finish all code and tags within the output budget.
+
 OUTPUT FORMAT:
 <version_title>${spec.modelLabel}: Short Title</version_title>
 <summary>1-2 sentence English summary of your design & implementation approach.</summary>
@@ -221,57 +226,42 @@ OUTPUT FORMAT:
         : `${isZh ? "用户需求" : "User Request"}: ${input.prompt}`;
 
       try {
-        const raw = await streamChat(
+        const signal = AbortSignal.any([
+          ...(input.signal ? [input.signal] : []),
+          AbortSignal.timeout(90_000),
+        ]);
+        const parsed = await generateRaceCandidate(
           [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPayload },
           ],
+          { ...baseLlm, model: spec.model },
           {
-            ...baseLlm,
-            model: spec.model,
-          },
-          (_chunk, fullSoFar) => {
-            const now = Date.now();
-            if (now - lastProgressEmit > 320) {
-              lastProgressEmit = now;
-              emit({
-                type: "race_lane_progress",
-                laneId: spec.laneId,
-                chars: fullSoFar.length,
-              });
-            }
-          },
-          {
+            signal,
             temperature: spec.temperature,
-            maxTokens: 4095,
-            signal: input.signal,
+            onProgress: (chars) => {
+              const now = Date.now();
+              if (now - lastProgressEmit > 320) {
+                lastProgressEmit = now;
+                emit({ type: "race_lane_progress", laneId: spec.laneId, chars });
+              }
+            },
           }
         );
 
-        const parsed = parseXmlFileBlocks(raw, existingFiles);
-        if (Object.keys(parsed.files).length === 0) {
-          throw new Error(
-            isZh ? "模型未输出有效代码块" : "Model did not emit valid file block"
-          );
-        }
-
-        const mergedFiles = parsed.files["src/App.tsx"]
-          ? { "src/App.tsx": parsed.files["src/App.tsx"] }
-          : { ...existingFiles, ...parsed.files };
-
         const doneCandidate: RaceCandidate = {
           laneId: spec.laneId,
-          model: spec.model,
-          modelLabel: spec.modelLabel,
+          model: parsed.actualModel,
+          modelLabel: parsed.actualModel,
           styleLabelZh: spec.styleLabelZh,
           styleLabelEn: spec.styleLabelEn,
           status: "ready",
-          charsStreamed: raw.length,
+          charsStreamed: parsed.chars,
           durationMs: Date.now() - t0,
           versionTitle: parsed.versionTitle,
           summary: parsed.summary,
           highlights: parsed.highlights,
-          files: mergedFiles,
+          files: parsed.files,
         };
 
         emit({ type: "race_lane_done", candidate: doneCandidate });
@@ -286,7 +276,9 @@ OUTPUT FORMAT:
           status: "error",
           durationMs: Date.now() - t0,
           errorMessage:
-            err instanceof Error ? err.message : "Candidate generation failed",
+            err instanceof Error && err.name === "TimeoutError"
+              ? (isZh ? "生成超时，请精简需求后重试。" : "Generation timed out. Try a smaller request.")
+              : err instanceof Error ? err.message : "Candidate generation failed",
         };
         emit({ type: "race_lane_done", candidate: failedCandidate });
         return failedCandidate;
@@ -306,7 +298,9 @@ OUTPUT FORMAT:
     projectId: project.id,
     role: "agent",
     agentId: "alex",
-    content: isZh
+    content: readyCount === 0
+      ? (isZh ? "两条赛道均未生成可用方案，请查看错误提示，调整需求或模型配置后重新提交。" : "Neither lane produced a valid build. Check the errors and retry with an updated prompt or model configuration.")
+      : isZh
       ? `双模型赛马构建已完成（成功生成 ${readyCount}/2 套方案）！请在右侧同屏试玩两套界面，点击任意方案右上角的 **采纳此方案** 即可将其设为当前正式版本。`
       : `Parallel Race completed (${readyCount}/2 builds ready)! Test both candidates side-by-side on the right and click **Pick Winner** to adopt your favorite version.`,
     artifact: raceArtifact,

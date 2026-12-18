@@ -48,9 +48,8 @@ export interface RaceContenderSpec {
 }
 
 /**
- * Resolves 2 distinct parallel contenders for Race Mode based on the active provider.
- * On Zhipu BigModel, dispatches two distinct production models (`glm-4-air-250414` vs `glm-4-flashx`)
- * which have separate concurrency buckets so they execute 100% simultaneously!
+ * Resolve two design contenders without overriding the configured primary model.
+ * Providers may fall back to the same model; callers must display its actual identity.
  */
 export function resolveRaceContenders(
   baseConfig: ResolvedLlmConfig
@@ -61,8 +60,8 @@ export function resolveRaceContenders(
     return [
       {
         laneId: "A",
-        model: "glm-4-air-250414",
-        modelLabel: "GLM-4-Air",
+        model: baseConfig.model,
+        modelLabel: baseConfig.model,
         styleLabelZh: "极简清爽现代风",
         styleLabelEn: "Clean Minimalist SaaS",
         styleDirectiveZh:
@@ -73,8 +72,8 @@ export function resolveRaceContenders(
       },
       {
         laneId: "B",
-        model: "glm-4-flashx",
-        modelLabel: "GLM-4-FlashX",
+        model: process.env.OPENAI_RACE_MODEL?.trim() || "glm-4-flash-250414",
+        modelLabel: process.env.OPENAI_RACE_MODEL?.trim() || "glm-4-flash-250414",
         styleLabelZh: "高对比 Bento 驾驶舱",
         styleLabelEn: "Vibrant Bento Cockpit",
         styleDirectiveZh:
@@ -221,7 +220,7 @@ export async function streamChat(
   messages: LlmMessage[],
   config: ResolvedLlmConfig,
   onDelta: (chunk: string, fullSoFar: string) => void,
-  options?: { temperature?: number; maxTokens?: number; signal?: AbortSignal }
+  options?: { temperature?: number; maxTokens?: number; signal?: AbortSignal; onModelResolved?: (model: string) => void }
 ): Promise<string> {
   if (!config.apiKey) {
     throw new Error(
@@ -233,6 +232,7 @@ export async function streamChat(
     ? config.baseUrl
     : `${config.baseUrl}/chat/completions`;
 
+  let actualModel = config.model;
   let res = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -252,8 +252,11 @@ export async function streamChat(
   if (
     !res.ok &&
     config.baseUrl.includes("bigmodel.cn") &&
-    config.model !== "glm-4-flash-250414"
+    config.model !== "glm-4-flash-250414" &&
+    [400, 403, 404, 429, 500, 502, 503, 504].includes(res.status)
   ) {
+    await res.body?.cancel();
+    actualModel = "glm-4-flash-250414";
     res = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -276,35 +279,50 @@ export async function streamChat(
     throw new Error(`LLM stream error (${res.status}): ${errText.slice(0, 280)}`);
   }
 
+  options?.onModelResolved?.(actualModel);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let fullText = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || !line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload);
-        const delta = parsed?.choices?.[0]?.delta?.content;
-        if (typeof delta === "string" && delta.length > 0) {
-          fullText += delta;
-          onDelta(delta, fullText);
-        }
-      } catch {
-        // Ignore non-JSON keepalive lines
-      }
+  const consumeLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+    let parsed;
+    try { parsed = JSON.parse(payload); } catch { return; }
+    if (parsed.error) {
+      throw new Error(`LLM stream error: ${String(parsed.error.message || "Provider rejected generation").slice(0, 280)}`);
     }
+    const choice = parsed.choices?.[0];
+    if (choice?.finish_reason === "length") {
+      throw new Error("模型输出达到长度上限，代码未完整生成。请精简需求后重试。");
+    }
+    if (choice?.finish_reason === "content_filter") {
+      throw new Error("模型拒绝生成此内容，请调整需求后重试。");
+    }
+    const delta = choice?.delta?.content;
+    if (typeof delta === "string" && delta.length > 0) {
+      fullText += delta;
+      onDelta(delta, fullText);
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) consumeLine(line);
+    }
+    consumeLine(buffer + decoder.decode());
+    if (!fullText.trim()) throw new Error("模型未返回内容，请重试或检查模型配置。");
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 
   return fullText;

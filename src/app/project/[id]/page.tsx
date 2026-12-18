@@ -37,9 +37,10 @@ import {
   WorkspaceMode,
 } from "@/lib/types";
 import { StreamEvent } from "@/lib/agent-orchestrator";
-import { RaceStreamEvent } from "@/lib/race-orchestrator";
+import type { RaceStreamEvent } from "@/lib/race-orchestrator";
 import { AppViewer } from "@/components/AppViewer";
 import { RaceArena } from "@/components/RaceArena";
+import { recoverPendingRace } from "@/lib/race-recovery";
 import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { PromptComposer } from "@/components/PromptComposer";
 import { ArtifactRenderer, StepsAccordion } from "@/components/ArtifactCards";
@@ -184,6 +185,7 @@ export default function ProjectWorkspacePage() {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const autoStartedRef = useRef(false);
+  const raceHydratedProjectRef = useRef<string | null>(null);
 
   const fetchProject = useCallback(async () => {
     const res = await fetch(`/api/projects/${projectId}`);
@@ -194,6 +196,12 @@ export default function ProjectWorkspacePage() {
     const data = await res.json();
     const detail = data.project as ProjectDetail;
     setProject(detail);
+    if (raceHydratedProjectRef.current !== projectId && !abortRef.current) {
+      raceHydratedProjectRef.current = projectId;
+      const recovered = recoverPendingRace(detail.messages);
+      setActiveRace(recovered);
+      setRaceMode(Boolean(recovered));
+    }
     setTitleDraft(detail.title);
     setMode(detail.mode || "team");
     setLoading(false);
@@ -348,6 +356,7 @@ export default function ProjectWorkspacePage() {
       if (isStreaming || !promptText.trim()) return;
       setStreamError(null);
       setIsStreaming(true);
+      setActiveRace(null);
       setActiveTab("preview");
 
       const controller = new AbortController();
@@ -373,6 +382,7 @@ export default function ProjectWorkspacePage() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let raceCompleted = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -390,7 +400,9 @@ export default function ProjectWorkspacePage() {
 
             const evt = JSON.parse(rawJson) as RaceStreamEvent;
 
-            if (evt.type === "race_init") {
+            if (evt.type === "done") {
+              raceCompleted = true;
+            } else if (evt.type === "race_init") {
               setActiveRace({
                 candidates: evt.candidates,
               });
@@ -441,12 +453,16 @@ export default function ProjectWorkspacePage() {
               );
               setTitleDraft(evt.project.title);
             } else if (evt.type === "error") {
+              raceCompleted = true;
               setStreamError({
                 message: evt.message,
                 missingKey: evt.missingKey,
               });
             }
           }
+        }
+        if (!raceCompleted && !controller.signal.aborted) {
+          throw new Error(locale === "zh" ? "赛马连接已中断，请重新提交。已完成的方案仍可试玩与采纳。" : "Race connection interrupted. Completed candidates are still available; submit again to retry.");
         }
       } catch (err) {
         if ((err as Error)?.name !== "AbortError") {
@@ -458,6 +474,14 @@ export default function ProjectWorkspacePage() {
           });
         }
       } finally {
+        setActiveRace((prev) => prev ? {
+          ...prev,
+          candidates: prev.candidates.map((candidate) => candidate.status === "streaming" ? {
+            ...candidate,
+            status: "error" as const,
+            errorMessage: locale === "zh" ? "生成已停止，请重新提交重试。" : "Generation stopped. Submit again to retry.",
+          } : candidate),
+        } : prev);
         setIsStreaming(false);
         abortRef.current = null;
       }
@@ -478,6 +502,10 @@ export default function ProjectWorkspacePage() {
           locale,
         }),
       });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error || (locale === "zh" ? "采纳方案失败，请重试。" : "Failed to adopt candidate. Please retry."));
+      }
       if (res.ok) {
         const data = await res.json();
         setProject(data.project);
@@ -485,6 +513,8 @@ export default function ProjectWorkspacePage() {
         setRaceMode(false);
         setActiveTab("preview");
       }
+    } catch (error) {
+      setStreamError({ message: error instanceof Error ? error.message : "Failed to adopt candidate" });
     } finally {
       setSelectingWinnerLane(null);
     }

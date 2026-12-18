@@ -76,6 +76,13 @@ function cssColorToHex(colorStr: string, fallback = "#111827"): string {
   }
 }
 
+function SandboxReadySignal() {
+  useEffect(() => {
+    window.parent?.postMessage({ type: "ATOMS_RUNTIME_OK" }, "*");
+  }, []);
+  return null;
+}
+
 export default function SandboxFramePage() {
   const { t } = useI18n();
   const [files, setFiles] = useState<Record<string, string>>({});
@@ -117,9 +124,8 @@ export default function SandboxFramePage() {
       }
     } else {
       lastReportedErrorRef.current = "";
-      window.parent?.postMessage({ type: "ATOMS_RUNTIME_OK" }, "*");
     }
-  }, [compiled.error]);
+  }, [compiled]);
 
   // Console log forwarder
   useEffect(() => {
@@ -171,7 +177,11 @@ export default function SandboxFramePage() {
       const data = e.data;
       if (!data || typeof data !== "object") return;
 
-      if (data.type === "ATOMS_RENDER_FILES") {
+      if (data.type === "ATOMS_SANDBOX_PING") {
+        if (e.source === window.parent) {
+          window.parent.postMessage({ type: "ATOMS_SANDBOX_READY" }, "*");
+        }
+      } else if (data.type === "ATOMS_RENDER_FILES") {
         setFiles(data.files || {});
         setEntryFile(data.entryFile || "src/App.tsx");
         if (data.forceRemount) {
@@ -393,6 +403,7 @@ export default function SandboxFramePage() {
             }}
           >
             <GeneratedComponent />
+            <SandboxReadySignal key={resetKey} />
           </SandboxErrorBoundary>
         ) : (
           <div className="min-h-screen flex flex-col items-center justify-center text-slate-400 p-8 font-sans">

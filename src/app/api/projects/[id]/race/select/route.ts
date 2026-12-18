@@ -5,6 +5,7 @@ import {
   getProjectDetail,
   updateMessageArtifact,
 } from "@/lib/db";
+import { validateGeneratedProject } from "@/lib/code-validator";
 import { RaceArtifact, RaceCandidate } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,10 @@ export async function POST(
         { error: "Invalid race candidate files" },
         { status: 400 }
       );
+    }
+
+    if (candidate.status !== "ready" || validateGeneratedProject(candidate.files).length > 0) {
+      return NextResponse.json({ error: "Candidate is not a valid, ready build" }, { status: 400 });
     }
 
     const nextVerNum = (detail.versions[0]?.versionNumber ?? 0) + 1;
