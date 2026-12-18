@@ -3,6 +3,18 @@
 - **在线可测试地址（免注册直接体验，部署于 Vercel，需挂 VPN 访问）**：https://atoms-demo-livid.vercel.app
 - **GitHub 源代码仓库（Public）**：https://github.com/wzydxb/atoms-demo
 
+## 目录
+
+- [一、项目说明](#一项目说明)
+- [二、技术架构](#二技术架构)
+- [三、数据库表设计](#三数据库表设计)
+- [四、核心业务流程](#四核心业务流程)
+- [五、核心实现思路与工程攻坚细节](#五核心实现思路与工程攻坚细节)
+- [六、与真 Atoms (`atoms.dev`) 产品的对比与区别](#六与真-atoms-atomsdev-产品的对比与区别)
+- [七、关键工程取舍（Trade-offs）](#七关键工程取舍trade-offs)
+- [八、功能完成度总览](#八功能完成度总览)
+- [九、后续扩展规划与优先级判断](#九后续扩展规划与优先级判断)
+
 ---
 
 ## 一、项目说明
@@ -78,7 +90,145 @@ flowchart TB
 
 ---
 
-## 三、核心业务流程
+## 三、数据库表设计
+
+系统基于 `@libsql/client` 采用标准 SQLite 关系模型（兼容本地 `./data/atoms.db` 文件与生产环境 Turso Cloud SQLite，初始化逻辑位于 `src/lib/db.ts`），共设计 **4 张核心数据表**与 **3 个高频查询索引**。
+
+### 1. 实体关系图（ER Diagram）
+
+```mermaid
+erDiagram
+  projects ||--o{ project_versions : "1:N 拥有多个版本快照"
+  projects ||--o{ chat_messages : "1:N 记录多智能体对话流"
+  projects ||--o| project_versions : "current_version_id 指向当前编辑版"
+  projects ||--o| project_versions : "published_version_id 指向线上发布版"
+  projects ||--o| projects : "remixed_from_id 溯源父项目"
+  project_versions ||--o{ chat_messages : "version_id 关联产出该版本的消息"
+
+  projects {
+    TEXT id PK
+    TEXT title
+    TEXT category
+    TEXT mode
+    TEXT theme
+    INTEGER is_public
+    INTEGER is_featured
+    TEXT published_slug
+    TEXT published_version_id
+    TEXT current_version_id
+    TEXT remixed_from_id
+    INTEGER view_count
+    INTEGER remix_count
+    TEXT updated_at
+  }
+
+  project_versions {
+    TEXT id PK
+    TEXT project_id FK
+    INTEGER version_number
+    TEXT title
+    TEXT files_json
+    TEXT entry_file
+    TEXT created_at
+  }
+
+  chat_messages {
+    TEXT id PK
+    TEXT project_id FK
+    TEXT role
+    TEXT agent_id
+    TEXT content
+    TEXT steps_json
+    TEXT artifact_json
+    TEXT visual_pins_json
+    TEXT version_id FK
+    INTEGER seq
+  }
+
+  meta_kv {
+    TEXT k PK
+    TEXT v
+  }
+```
+
+### 2. 数据表字段明细
+
+#### （1）`projects` —— 项目主表
+存储应用的基础元数据、工作台配置、草稿/线上双版本指针、复刻血缘以及 SEO 增长信息。
+
+| 字段名 | 类型 | 约束 / 默认值 | 字段说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 项目全局唯一 ID（新建项目如 `proj-oks4ErVM`，官方预置项目如 `showcase-pulseboard`）。 |
+| `title` | `TEXT` | `NOT NULL` | 项目名称（初始截取用户首句需求，`Emma` 产出 PRD 后自动更新为正式产品名）。 |
+| `description` | `TEXT` | `NOT NULL DEFAULT ''` | 项目一句话定位简介，用于首页 Discover 广场卡片展示。 |
+| `category` | `TEXT` | `NOT NULL DEFAULT 'Website'` | 应用分类标签（如 `SaaS & Dashboard`、`Productivity`、`Creative & Audio`、`Website`），用于广场分类筛选。 |
+| `mode` | `TEXT` | `NOT NULL DEFAULT 'team'` | 工作台默认协作模式：`team`（多智能体 SOP 协同）或 `engineer`（直连 `Alex` 快车道）。 |
+| `theme` | `TEXT` | `NOT NULL DEFAULT 'atoms-blue'` | 视觉主题色预设 ID（`atoms-blue` / `emerald-mint` / `sunset-coral` / `violet-cyber`）。 |
+| `is_public` | `INTEGER` | `NOT NULL DEFAULT 1` | 是否在首页公开广场展示（`1` 公开，`0` 隐藏）。 |
+| `is_featured` | `INTEGER` | `NOT NULL DEFAULT 0` | 是否为官方预置精选种子项目（`1` 为受保护种子项目，后端删除接口拒绝物理删除；`0` 为用户创建项目）。 |
+| `published_slug` | `TEXT` | `NULL`（索引 `idx_projects_slug`） | 独立发布后的短路由标识，对应公开访问路径 `/app/[slug]`；未发布时为 `NULL`。 |
+| `published_version_id` | `TEXT` | `NULL` | 当前线上独立站点（`/app/[slug]`）锁定的版本快照 ID，与工作台草稿指针隔离。 |
+| `current_version_id` | `TEXT` | `NULL` | 工作台当前激活预览与编辑的版本快照 ID（生成新代码、赛马择优或执行 `Revert` 回滚时切换该指针）。 |
+| `remixed_from_id` | `TEXT` | `NULL` | 一键复刻（Remix）来源的源项目 `projects.id`；原创项目为 `NULL`。 |
+| `view_count` | `INTEGER` | `NOT NULL DEFAULT 0` | 项目累计浏览次数。 |
+| `remix_count` | `INTEGER` | `NOT NULL DEFAULT 0` | 项目被复刻（Remix）的累计次数。 |
+| `seo_title` | `TEXT` | `NOT NULL DEFAULT ''` | 独立发布页的 HTML `<title>` 与 OpenGraph 标题（支持 `@sarah` 生成写入）。 |
+| `seo_description` | `TEXT` | `NOT NULL DEFAULT ''` | 独立发布页的搜索引擎摘要描述（Meta Description）。 |
+| `author_name` | `TEXT` | `NOT NULL DEFAULT 'Builder'` | 作者署名（预置项目为 `Atoms Team`，用户项目默认为 `Builder`）。 |
+| `created_at` | `TEXT` | `NOT NULL` | 创建时间（ISO-8601 UTC 字符串）。 |
+| `updated_at` | `TEXT` | `NOT NULL` | 最后活跃更新时间（ISO-8601 UTC 字符串，广场按 `is_featured DESC, updated_at DESC` 排序）。 |
+
+#### （2）`project_versions` —— 应用代码不可变版本快照表
+每次 `Alex` 生成/修复代码、用户在源码编辑器保存、或赛马模式点击“采纳此方案”时，均追加一条完整虚拟文件树快照记录，实现 `O(1)` 任意历史版本回滚。
+
+| 字段名 | 类型 | 约束 / 默认值 | 字段说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 版本快照唯一 ID（如 `ver-xxxxxxxx`）。 |
+| `project_id` | `TEXT` | `NOT NULL` | 所属项目 ID（关联 `projects.id`，建有联合索引 `idx_versions_project(project_id, version_number)`）。 |
+| `version_number` | `INTEGER` | `NOT NULL` | 项目内单调递增的版本序号（`1, 2, 3...`，对应工作台顶部的 `v1`、`v2`）。 |
+| `title` | `TEXT` | `NOT NULL` | 版本里程碑标题（如 `Version 1: 初始全栈实现`、`Race Mode Winner (GLM-4-Air)`）。 |
+| `summary` | `TEXT` | `NOT NULL DEFAULT ''` | 本次版本的变更说明摘要。 |
+| `files_json` | `TEXT` | `NOT NULL` | 完整虚拟文件树的 JSON 字典（`Record<filePath, code>`，如 `{"src/App.tsx": "...", "src/components/Board.tsx": "..."}`）。 |
+| `entry_file` | `TEXT` | `NOT NULL DEFAULT 'src/App.tsx'` | 沙盒编译挂载的根入口组件路径。 |
+| `created_at` | `TEXT` | `NOT NULL` | 版本快照生成时间（ISO-8601 UTC 字符串）。 |
+
+#### （3）`chat_messages` —— 多智能体协作消息与结构化产物表
+持久化用户指令、6 位智能体的回复文本、阶段执行流水线（Steps）、7 类多态产物卡片（Artifacts）以及 Visual Editor 暂存点选记录。
+
+| 字段名 | 类型 | 约束 / 默认值 | 字段说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 消息唯一 ID（如 `msg-xxxxxxxx`）。 |
+| `project_id` | `TEXT` | `NOT NULL` | 所属项目 ID（关联 `projects.id`，建有联合索引 `idx_messages_project(project_id, seq)`）。 |
+| `role` | `TEXT` | `NOT NULL` | 消息角色类型：`user`（用户提问/点选修改指令）或 `agent`（智能体发言）。 |
+| `agent_id` | `TEXT` | `NULL` | 智能体身份标识（`mike` / `iris` / `emma` / `bob` / `alex` / `sarah`；当 `role = 'user'` 时为 `NULL`）。 |
+| `content` | `TEXT` | `NOT NULL` | 消息自然语言正文（支持内联 Markdown 渲染）。 |
+| `steps_json` | `TEXT` | `NULL` | 智能体执行步骤数组的 JSON（`AgentStep[]`，记录步骤标题、运行状态 `running/done/error` 及目标文件路径）。 |
+| `artifact_json` | `TEXT` | `NULL` | 多态结构化产物卡片 JSON，按 `type` 区分 7 种卡片：`prd`（需求规格）、`architecture`（架构文件树）、`research`（深度调研）、`code_diff`（代码变更统计）、`race_result`（赛马双路候选代码与耗时）、`seo`（SEO 方案）、`issue_report`（运行报错诊断）。 |
+| `visual_pins_json` | `TEXT` | `NULL` | 用户通过 Visual Editor 提交的 `1~5` 个元素修改槽位 JSON 数组（`VisualEditPin[]`，含选择器、原/新文案、样式键值变更与附加自然语言指令）。 |
+| `version_id` | `TEXT` | `NULL` | 本条消息产出的对应代码版本 ID（关联 `project_versions.id`，赛马模式采纳胜出方案后也会回填该字段）。 |
+| `version_number` | `INTEGER` | `NULL` | 关联产出的版本号（用于在对话流代码里程碑卡片上直接展示 `vN` 标记与一键回滚按钮）。 |
+| `created_at` | `TEXT` | `NOT NULL` | 消息写入时间（ISO-8601 UTC 字符串）。 |
+| `seq` | `INTEGER` | `NULL` | 项目内严格递增的消息序列号（保证同一毫秒内多智能体连续写入消息时的确定性时序）。 |
+
+#### （4）`meta_kv` —— 系统元数据与种子迁移键值表
+用于无外部迁移脚本依赖的零配置 Schema / 种子数据平滑升级。
+
+| 字段名 | 类型 | 约束 / 默认值 | 字段说明 |
+| :--- | :--- | :--- | :--- |
+| `k` | `TEXT` | `PRIMARY KEY` | 元数据配置键名（如 `seed_version`）。 |
+| `v` | `TEXT` | `NOT NULL` | 元数据配置值（如 `v2_bilingual`，启动时自动比对该版本号以幂等升级双语预置项目，不影响用户已创建的自定义数据）。 |
+
+### 3. 索引与核心存储设计亮点
+- **3 个高频查询索引**：
+  - `idx_projects_slug ON projects(published_slug)`：支撑独立发布页 `/app/[slug]` 的毫秒级路由反查；
+  - `idx_versions_project ON project_versions(project_id, version_number)`：加速项目版本历史列表与最新版本号计算；
+  - `idx_messages_project ON chat_messages(project_id, seq)`：保障长对话流按 `seq ASC` 顺序高速加载。
+- **草稿态与线上态双指针解耦**：`projects` 表同时维护 `current_version_id` 与 `published_version_id`，用户在工作台继续迭代或试错（`v2`、`v3`）不会破坏已对外发布的线上链接（仍稳定指向 `v1`），直到用户主动点击“更新发布”。
+- **赛马候选态与正式版本解耦**：赛马模式并行的两套候选源码先写入 `chat_messages.artifact_json`（`type: "race_result"`），不会污染正式版本历史树；仅当用户点击 `Pick Winner` 采纳某一路后，才将其晋升写入 `project_versions`。
+
+---
+
+## 四、核心业务流程
 
 ### 1. 多智能体协同生成与自愈主流程
 
@@ -142,7 +292,7 @@ sequenceDiagram
 
 ---
 
-## 四、核心实现思路与工程攻坚细节
+## 五、核心实现思路与工程攻坚细节
 
 1. **输入语种自适应与双套原生强约束 Prompt**：
    早期接入免费轻量模型时，发现若底层 System Prompt 和 JSON 字段示例为英文，模型即使收到中文需求也容易输出英文应用名和英文描述。为此实现了 `detectPromptLanguage()`，直接根据用户本轮输入字符集自动判定目标语种，并为 6 位智能体分别编写了**原生中文版**与**原生英文版**两套 System Prompt，确保用户说中文时从项目命名、PRD、聊天回复到生成网页里的每一处按钮与示例数据均为地道中文，说英文时全链路切换为英文。
@@ -159,7 +309,7 @@ sequenceDiagram
 
 ---
 
-## 五、与真 Atoms (`atoms.dev`) 产品的对比与区别
+## 六、与真 Atoms (`atoms.dev`) 产品的对比与区别
 
 在研读 `atoms.dev` 线上产品与官方文档的基础上，本 Demo 与真 Atoms 生产级平台的核心异同对照如下：
 
@@ -174,7 +324,7 @@ sequenceDiagram
 
 ---
 
-## 六、关键工程取舍（Trade-offs）
+## 七、关键工程取舍（Trade-offs）
 
 1. **取舍一：同源内存级 TSX 编译沙盒 vs WebContainers / 云端 Docker 容器**
    - **决策**：放弃 WebContainers 与重型云端容器，采用同源 `/sandbox-frame` + `@babel/standalone` 虚拟模块加载器。
@@ -191,7 +341,7 @@ sequenceDiagram
 
 ---
 
-## 七、功能完成度总览
+## 八、功能完成度总览
 
 ### ✅ 基于真 Atoms 已完成的功能
 - [x] **首页与探索广场（Discover）**：还原 `atoms.dev` 视觉风格、角色团队展示条、快捷灵感入口、分类筛选、预置 3 套双语可交互应用、浏览/复刻统计与自定义项目删除。
@@ -213,7 +363,7 @@ sequenceDiagram
 
 ---
 
-## 八、后续扩展规划与优先级判断
+## 九、后续扩展规划与优先级判断
 
 如果继续投入研发资源将该原型推向生产级产品，我将按以下 **P0 → P1 → P2** 优先级推进：
 

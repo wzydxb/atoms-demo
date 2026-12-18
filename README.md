@@ -58,6 +58,69 @@
 
 ---
 
+## 🗄️ 数据库表设计
+
+底层通过 `@libsql/client` 驱动同一套 SQLite 表结构（本地零配置落盘 `./data/atoms.db`，线上连接 Turso Cloud SQLite，定义见 `src/lib/db.ts`），共包含 **4 张数据表**与 **3 个索引**：
+
+### 1. `projects`（项目主表）
+| 字段名 | 类型 | 默认值 / 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 项目唯一 ID（如 `proj-oks4ErVM`、预置 `showcase-pulseboard`） |
+| `title` | `TEXT` | `NOT NULL` | 项目标题（支持 `Emma` 生成 PRD 后自动重命名） |
+| `description` | `TEXT` | `DEFAULT ''` | 项目一句话简介（用于首页探索广场卡片） |
+| `category` | `TEXT` | `DEFAULT 'Website'` | 项目分类标签（用于首页分类过滤） |
+| `mode` | `TEXT` | `DEFAULT 'team'` | 默认协作模式（`team` 团队模式 / `engineer` 工程师快车道） |
+| `theme` | `TEXT` | `DEFAULT 'atoms-blue'` | 视觉主题预设 ID（`atoms-blue` / `emerald-mint` / `sunset-coral` / `violet-cyber`） |
+| `is_public` | `INTEGER` | `DEFAULT 1` | 是否在首页公开广场展示（`1` 公开，`0` 隐藏） |
+| `is_featured` | `INTEGER` | `DEFAULT 0` | 是否为官方精选种子项目（`1` 开启防误删保护） |
+| `published_slug` | `TEXT` | `NULL`（索引） | 独立发布短路由标识，对应访问地址 `/app/[slug]` |
+| `published_version_id` | `TEXT` | `NULL` | 当前线上已发布站点锁定的版本快照 ID（与工作台草稿隔离） |
+| `current_version_id` | `TEXT` | `NULL` | 工作台当前正在预览/编辑的激活版本快照 ID |
+| `remixed_from_id` | `TEXT` | `NULL` | 复刻（Remix）来源的父项目 ID |
+| `view_count` | `INTEGER` | `DEFAULT 0` | 项目累计浏览次数 |
+| `remix_count` | `INTEGER` | `DEFAULT 0` | 项目被复刻累计次数 |
+| `seo_title` | `TEXT` | `DEFAULT ''` | 独立发布页 SEO 标题（可由 `@sarah` 生成） |
+| `seo_description` | `TEXT` | `DEFAULT ''` | 独立发布页 SEO 描述摘要 |
+| `author_name` | `TEXT` | `DEFAULT 'Builder'` | 创建者署名 |
+| `created_at` | `TEXT` | `NOT NULL` | 创建时间（ISO-8601 UTC） |
+| `updated_at` | `TEXT` | `NOT NULL` | 最后更新时间（ISO-8601 UTC） |
+
+### 2. `project_versions`（不可变代码版本快照表）
+| 字段名 | 类型 | 默认值 / 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 版本快照唯一 ID（如 `ver-xxxxxxxx`） |
+| `project_id` | `TEXT` | `NOT NULL`（联合索引） | 所属项目 `projects.id` |
+| `version_number` | `INTEGER` | `NOT NULL`（联合索引） | 项目内递增版本号（`1, 2, 3...`） |
+| `title` | `TEXT` | `NOT NULL` | 版本里程碑标题 |
+| `summary` | `TEXT` | `DEFAULT ''` | 本次版本变更摘要 |
+| `files_json` | `TEXT` | `NOT NULL` | 完整虚拟文件树 JSON 字典（`Record<filePath, sourceCode>`），支撑 `O(1)` 任意版本无损回滚 |
+| `entry_file` | `TEXT` | `DEFAULT 'src/App.tsx'` | 沙盒编译挂载的根组件入口文件 |
+| `created_at` | `TEXT` | `NOT NULL` | 版本创建时间（ISO-8601 UTC） |
+
+### 3. `chat_messages`（多智能体对话流与结构化产物表）
+| 字段名 | 类型 | 默认值 / 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `PRIMARY KEY` | 消息唯一 ID |
+| `project_id` | `TEXT` | `NOT NULL`（联合索引） | 所属项目 `projects.id` |
+| `role` | `TEXT` | `NOT NULL` | 发送角色（`user` 用户 / `agent` 智能体） |
+| `agent_id` | `TEXT` | `NULL` | 智能体标识（`mike` / `iris` / `emma` / `bob` / `alex` / `sarah`） |
+| `content` | `TEXT` | `NOT NULL` | 消息文本正文（支持 Markdown） |
+| `steps_json` | `TEXT` | `NULL` | 智能体阶段执行步骤 JSON 数组（`AgentStep[]`） |
+| `artifact_json` | `TEXT` | `NULL` | 多态结构化产物卡片 JSON（`prd` / `architecture` / `research` / `code_diff` / `race_result` / `seo` / `issue_report`） |
+| `visual_pins_json` | `TEXT` | `NULL` | Visual Editor 提交的 `1~5` 号元素修改槽位 JSON 数组（`VisualEditPin[]`） |
+| `version_id` | `TEXT` | `NULL` | 本条消息产出的代码版本 `project_versions.id` |
+| `version_number` | `INTEGER` | `NULL` | 关联产出的版本号（用于渲染对话流 `vN` 里程碑徽标） |
+| `created_at` | `TEXT` | `NOT NULL` | 消息时间（ISO-8601 UTC） |
+| `seq` | `INTEGER` | `NULL`（联合索引） | 项目内严格单调递增序号，保证并发消息确定性排序 |
+
+### 4. `meta_kv`（系统元数据与种子版本键值表）
+| 字段名 | 类型 | 默认值 / 约束 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `k` | `TEXT` | `PRIMARY KEY` | 配置键名（如 `seed_version`） |
+| `v` | `TEXT` | `NOT NULL` | 配置键值（如 `v2_bilingual`，用于启动时幂等升级预置种子项目） |
+
+---
+
 ## 🚀 本地快速启动
 
 ```bash
