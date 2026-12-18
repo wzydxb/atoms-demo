@@ -1204,7 +1204,7 @@ export default function ProjectWorkspacePage() {
               onClose={() => setActiveRace(null)}
               onPickWinner={handlePickRaceWinner}
               onRetry={(candidate, error) => {
-                const retry = buildRaceRetryRequest(activeRace.prompt, candidate, error);
+                const retry = buildRaceRetryRequest(activeRace.prompt, candidate, error, activeRace.messageId);
                 sendRaceTurn(retry.prompt, retry.repairContext);
               }}
             />

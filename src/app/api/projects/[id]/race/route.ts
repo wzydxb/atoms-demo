@@ -33,7 +33,7 @@ export async function POST(
             customLlm: body.customLlm,
             locale: body.locale === "en" ? "en" : "zh",
             repairContext: typeof body.repairContext?.errorMessage === "string" && typeof body.repairContext?.source === "string"
-              ? { errorMessage: body.repairContext.errorMessage.slice(0, 1500), source: body.repairContext.source.slice(0, 18000) }
+              ? { errorMessage: body.repairContext.errorMessage.slice(0, 1500), source: body.repairContext.source.slice(0, 18000), sourceMessageId: typeof body.repairContext.sourceMessageId === "string" ? body.repairContext.sourceMessageId.slice(0, 200) : undefined, failedLaneId: body.repairContext.failedLaneId === "A" || body.repairContext.failedLaneId === "B" ? body.repairContext.failedLaneId : undefined }
               : undefined,
             signal: req.signal,
           },

@@ -54,7 +54,7 @@ export interface RunRaceInput {
   prompt: string;
   customLlm?: CustomLlmConfig;
   locale?: "zh" | "en";
-  repairContext?: { errorMessage: string; source: string };
+  repairContext?: { errorMessage: string; source: string; failedLaneId?: "A" | "B"; sourceMessageId?: string };
   signal?: AbortSignal;
 }
 
@@ -89,8 +89,20 @@ export async function runParallelRaceTurn(
 
   // 2. Resolve 2 parallel contenders
   const specs = resolveRaceContenders(baseLlm);
+  // A failed secondary model should not keep repairing its own broken build.
+  // Escalate that lane to the user's configured primary model for repair.
+  const failedSpec = specs.find((spec) => spec.laneId === input.repairContext?.failedLaneId);
+  if (failedSpec) {
+    failedSpec.model = baseLlm.model;
+    failedSpec.modelLabel = baseLlm.model;
+  }
 
-  const initialCandidates: RaceCandidate[] = specs.map((sp) => ({
+  const sourceArtifact = project.messages.find((message) => message.id === input.repairContext?.sourceMessageId)?.artifact;
+  const preservedCandidate = sourceArtifact?.type === "race_result"
+    ? sourceArtifact.candidates.find((candidate) => candidate.laneId !== input.repairContext?.failedLaneId && candidate.status === "ready")
+    : undefined;
+
+  const initialCandidates: RaceCandidate[] = specs.map((sp) => preservedCandidate?.laneId === sp.laneId ? preservedCandidate : ({
     laneId: sp.laneId,
     model: sp.model,
     modelLabel: sp.modelLabel,
@@ -126,7 +138,11 @@ export async function runParallelRaceTurn(
     }
   }
 
-  const kickoffText = isZh
+  const kickoffText = preservedCandidate
+    ? (isZh
+      ? `正在修复赛道 **${input.repairContext?.failedLaneId}**，改用当前配置模型 **${baseLlm.model}**；保留赛道 **${preservedCandidate.laneId}** 的现有方案继续对比。`
+      : `Repairing Lane **${input.repairContext?.failedLaneId}** with configured model **${baseLlm.model}**, while preserving Lane **${preservedCandidate.laneId}** for comparison.`)
+    : isZh
     ? `🏁 已启动 **赛马模式（Race Mode）**！正在并行调度 **${specs[0].modelLabel}**（${specs[0].styleLabelZh}）与 **${specs[1].modelLabel}**（${specs[1].styleLabelZh}）同步构建两套候选应用，完成后可在右侧同屏交互试玩并择优采纳。`
     : `🏁 **Race Mode** engaged! Running **${specs[0].modelLabel}** (${specs[0].styleLabelEn}) and **${specs[1].modelLabel}** (${specs[1].styleLabelEn}) in parallel—test both live side-by-side and pick your winner.`;
 
@@ -169,6 +185,10 @@ export async function runParallelRaceTurn(
   // 3. Execute both model streams 100% in parallel via Promise.all
   const finalCandidates = await Promise.all(
     specs.map(async (spec): Promise<RaceCandidate> => {
+      if (preservedCandidate?.laneId === spec.laneId) {
+        emit({ type: "race_lane_done", candidate: preservedCandidate });
+        return preservedCandidate;
+      }
       const t0 = Date.now();
       let lastProgressEmit = 0;
 

@@ -114,9 +114,11 @@ test("event-handler and async runtime errors are reported and listeners are clea
 });
 test("retry carries the original requirement, failed code and runtime diagnostic", () => {
   if(historyRace.artifact?.type !== "race_result") throw new Error("bad fixture");
-  const prompt=buildRaceRetryRequest("2048",historyRace.artifact.candidates[0],"Maximum call stack size exceeded");
+  const prompt=buildRaceRetryRequest("2048",historyRace.artifact.candidates[0],"Maximum call stack size exceeded","race-message");
   assert.match(prompt.prompt,/2048/);
   assert.match(prompt.repairContext.errorMessage,/Maximum call stack/);
   assert.match(prompt.repairContext.source,/valid/);
+  assert.equal(prompt.repairContext.failedLaneId,"A");
+  assert.equal(prompt.repairContext.sourceMessageId,"race-message");
   assert.doesNotMatch(prompt.prompt,/valid|Maximum call stack/);
 });
