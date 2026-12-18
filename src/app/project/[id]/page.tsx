@@ -42,6 +42,7 @@ import { AppViewer } from "@/components/AppViewer";
 import { RaceArena } from "@/components/RaceArena";
 import { buildRaceRetryRequest } from "@/lib/race-retry";
 import { recoverPendingRace } from "@/lib/race-recovery";
+import { resolveCodeSource, type CodeSourceSelection } from "@/lib/code-source";
 import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { PromptComposer } from "@/components/PromptComposer";
 import { ArtifactRenderer, StepsAccordion } from "@/components/ArtifactCards";
@@ -140,6 +141,7 @@ export default function ProjectWorkspacePage() {
   const [intent, setIntent] = useState<BuildIntent>("build");
   const [deepResearch, setDeepResearch] = useState(false);
   const [raceMode, setRaceMode] = useState(false);
+  const [codeSourceSelection, setCodeSourceSelection] = useState<CodeSourceSelection>(null);
   const [visualPins, setVisualPins] = useState<VisualEditPin[]>([]);
 
   // Active Race Arena state (when streaming a race or comparing candidates)
@@ -359,6 +361,7 @@ export default function ProjectWorkspacePage() {
       setStreamError(null);
       setIsStreaming(true);
       setActiveRace(null);
+      setCodeSourceSelection(null);
       setActiveTab("preview");
 
       const controller = new AbortController();
@@ -702,7 +705,9 @@ export default function ProjectWorkspacePage() {
     );
   }
 
+  const codeView = resolveCodeSource(project.currentVersion?.files, activeRace?.candidates, codeSourceSelection);
   const currentFiles = project.currentVersion?.files || {};
+  const sourceFileCount = Object.keys(activeTab === "code" ? codeView.files : currentFiles).length;
   const entryFile = project.currentVersion?.entryFile || "src/App.tsx";
   const isLlmReady = Boolean(customLlm.apiKey || serverLlm?.configured);
   const seedTitleI18n = SEED_PROJECT_I18N[project.id];
@@ -843,9 +848,9 @@ export default function ProjectWorkspacePage() {
           >
             <Code2 className="w-3.5 h-3.5" />
             <span>{t("tabCode")}</span>
-            {Object.keys(currentFiles).length > 0 && (
+            {sourceFileCount > 0 && (
               <span className="text-[10px] text-slate-400 font-mono">
-                {Object.keys(currentFiles).length}
+                {sourceFileCount}
               </span>
             )}
           </button>
@@ -1043,6 +1048,7 @@ export default function ProjectWorkspacePage() {
                           msgId?: string
                         ) => {
                           setActiveTab("preview");
+                          setCodeSourceSelection(null);
                           setActiveRace({
                             candidates: race.candidates,
                             prompt: race.prompt,
@@ -1244,11 +1250,36 @@ export default function ProjectWorkspacePage() {
           </div>
 
           {activeTab === "code" && (
-            <CodeWorkspace
-              files={currentFiles}
-              streamingFile={streamingFile}
-              onSaveFiles={handleSaveCodeFiles}
-            />
+            <div className="h-full flex flex-col min-h-0">
+              {activeRace && (
+                <div className="shrink-0 flex items-center gap-2 px-3 py-2 bg-slate-900 border-b border-slate-700 overflow-x-auto">
+                  {activeRace.candidates.map((candidate) => (
+                    <button key={candidate.laneId} type="button"
+                      disabled={!candidate.files || Object.keys(candidate.files).length === 0}
+                      onClick={() => setCodeSourceSelection(candidate.laneId)}
+                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 ${codeView.candidate?.laneId === candidate.laneId ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
+                      {locale === "zh" ? "候选" : "Candidate"} {candidate.laneId} · {candidate.modelLabel}
+                    </button>
+                  ))}
+                  {Object.keys(currentFiles).length > 0 && <button type="button" onClick={() => setCodeSourceSelection("current")}
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer ${!codeView.readOnly ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
+                    {locale === "zh" ? "当前版本" : "Current version"}
+                  </button>}
+                  <span className="shrink-0 text-xs text-slate-400">
+                    {codeView.readOnly ? (locale === "zh" ? "候选源码只读，采纳后可编辑" : "Read-only candidate; adopt to edit") : ""}
+                  </span>
+                </div>
+              )}
+              <div className="flex-1 min-h-0">
+                <CodeWorkspace
+                  key={codeView.key}
+                  files={codeView.files}
+                  readOnly={codeView.readOnly}
+                  streamingFile={codeView.readOnly ? null : streamingFile}
+                  onSaveFiles={handleSaveCodeFiles}
+                />
+              </div>
+            </div>
           )}
 
           {activeTab === "overview" && (

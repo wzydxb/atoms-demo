@@ -15,6 +15,7 @@ import { useI18n } from "@/lib/i18n";
 interface CodeWorkspaceProps {
   files: Record<string, string>;
   streamingFile: string | null;
+  readOnly?: boolean;
   onSaveFiles: (
     nextFiles: Record<string, string>,
     createSnapshot: boolean
@@ -24,9 +25,10 @@ interface CodeWorkspaceProps {
 export function CodeWorkspace({
   files,
   streamingFile,
+  readOnly = false,
   onSaveFiles,
 }: CodeWorkspaceProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const filePaths = Object.keys(files).sort((a, b) => {
     if (a === "src/App.tsx") return -1;
     if (b === "src/App.tsx") return 1;
@@ -46,12 +48,13 @@ export function CodeWorkspace({
   useEffect(() => {
     setLocalFiles(files);
     setIsDirty(false);
-    if (!files[activeFile] && Object.keys(files).length > 0) {
-      setActiveFile(
-        files["src/App.tsx"] ? "src/App.tsx" : Object.keys(files)[0]
-      );
+  }, [files]);
+
+  useEffect(() => {
+    if (!Object.prototype.hasOwnProperty.call(localFiles, activeFile) && Object.keys(localFiles).length > 0) {
+      setActiveFile(Object.prototype.hasOwnProperty.call(localFiles, "src/App.tsx") ? "src/App.tsx" : Object.keys(localFiles)[0]);
     }
-  }, [files, activeFile]);
+  }, [localFiles, activeFile]);
 
   useEffect(() => {
     if (streamingFile && localFiles[streamingFile]) {
@@ -63,11 +66,13 @@ export function CodeWorkspace({
   const lineCount = currentCode.split("\n").length;
 
   const handleCodeChange = (val: string) => {
+    if (readOnly) return;
     setLocalFiles((prev) => ({ ...prev, [activeFile]: val }));
     setIsDirty(true);
   };
 
   const handleSave = async (snapshot: boolean) => {
+    if (readOnly) return;
     setSaving(true);
     try {
       await onSaveFiles(localFiles, snapshot);
@@ -79,6 +84,7 @@ export function CodeWorkspace({
 
   const handleCreateFile = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     let cleaned = newFileName.trim().replace(/^\/+/, "");
     if (!cleaned) return;
     if (!cleaned.startsWith("src/")) cleaned = `src/${cleaned}`;
@@ -194,7 +200,7 @@ export function CodeWorkspace({
 
             <button
               onClick={() => handleSave(false)}
-              disabled={!isDirty || saving}
+              disabled={readOnly || !isDirty || saving}
               className="inline-flex items-center gap-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg disabled:opacity-40 transition cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
@@ -203,7 +209,7 @@ export function CodeWorkspace({
 
             <button
               onClick={() => handleSave(true)}
-              disabled={!isDirty || saving}
+              disabled={readOnly || !isDirty || saving}
               className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#3B66F5] hover:bg-[#2F56DF] text-white px-3 py-1.5 rounded-lg disabled:opacity-40 transition cursor-pointer"
             >
               {t("saveNewVersionBtn")}
@@ -211,19 +217,25 @@ export function CodeWorkspace({
           </div>
         </div>
 
-        <div className="flex-1 flex overflow-hidden relative">
+        {Object.keys(localFiles).length === 0 ? (
+          <div className="flex-1 flex items-center justify-center p-6 text-sm text-slate-400">
+            {locale === "zh" ? "暂无可展示的源码，请先生成应用或新建文件。" : "No source files yet. Generate an app or create a file."}
+          </div>
+        ) : <div className="flex-1 min-h-0 flex overflow-hidden relative">
           <div className="w-12 py-4 bg-[#0B1120] border-r border-slate-800/80 text-right pr-3 select-none font-mono text-xs text-slate-600 leading-6 overflow-hidden">
             {Array.from({ length: lineCount }, (_, idx) => (
               <div key={idx}>{idx + 1}</div>
             ))}
           </div>
           <textarea
+            aria-label={activeFile}
+            readOnly={readOnly}
             value={currentCode}
             onChange={(e) => handleCodeChange(e.target.value)}
             spellCheck={false}
             className="flex-1 p-4 bg-[#0F172A] text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none overflow-auto"
           />
-        </div>
+        </div>}
       </div>
     </div>
   );
