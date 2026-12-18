@@ -32,6 +32,9 @@ export async function POST(
             prompt: body.prompt || "",
             customLlm: body.customLlm,
             locale: body.locale === "en" ? "en" : "zh",
+            repairContext: typeof body.repairContext?.errorMessage === "string" && typeof body.repairContext?.source === "string"
+              ? { errorMessage: body.repairContext.errorMessage.slice(0, 1500), source: body.repairContext.source.slice(0, 18000) }
+              : undefined,
             signal: req.signal,
           },
           emit

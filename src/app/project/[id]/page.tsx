@@ -37,9 +37,10 @@ import {
   WorkspaceMode,
 } from "@/lib/types";
 import { StreamEvent } from "@/lib/agent-orchestrator";
-import type { RaceStreamEvent } from "@/lib/race-orchestrator";
+import type { RaceStreamEvent, RunRaceInput } from "@/lib/race-orchestrator";
 import { AppViewer } from "@/components/AppViewer";
 import { RaceArena } from "@/components/RaceArena";
+import { buildRaceRetryRequest } from "@/lib/race-retry";
 import { recoverPendingRace } from "@/lib/race-recovery";
 import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { PromptComposer } from "@/components/PromptComposer";
@@ -144,6 +145,7 @@ export default function ProjectWorkspacePage() {
   // Active Race Arena state (when streaming a race or comparing candidates)
   const [activeRace, setActiveRace] = useState<{
     candidates: RaceCandidate[];
+    prompt: string;
     messageId?: string;
     selectedLaneId?: "A" | "B";
   } | null>(null);
@@ -352,7 +354,7 @@ export default function ProjectWorkspacePage() {
   );
 
   const sendRaceTurn = useCallback(
-    async (promptText: string) => {
+    async (promptText: string, repairContext?: RunRaceInput["repairContext"]) => {
       if (isStreaming || !promptText.trim()) return;
       setStreamError(null);
       setIsStreaming(true);
@@ -369,6 +371,7 @@ export default function ProjectWorkspacePage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prompt: promptText,
+            repairContext,
             customLlm: latestCustomLlm,
             locale,
           }),
@@ -405,6 +408,7 @@ export default function ProjectWorkspacePage() {
             } else if (evt.type === "race_init") {
               setActiveRace({
                 candidates: evt.candidates,
+                prompt: promptText,
               });
             } else if (evt.type === "race_lane_progress") {
               setActiveRace((prev) =>
@@ -443,6 +447,7 @@ export default function ProjectWorkspacePage() {
                 const raceArt = evt.message.artifact;
                 setActiveRace({
                   candidates: raceArt.candidates,
+                  prompt: raceArt.prompt,
                   messageId: evt.message.id,
                   selectedLaneId: raceArt.selectedLaneId,
                 });
@@ -1040,6 +1045,7 @@ export default function ProjectWorkspacePage() {
                           setActiveTab("preview");
                           setActiveRace({
                             candidates: race.candidates,
+                            prompt: race.prompt,
                             messageId: msgId,
                             selectedLaneId: race.selectedLaneId,
                           });
@@ -1197,6 +1203,10 @@ export default function ProjectWorkspacePage() {
               canClose={Boolean(project.currentVersion)}
               onClose={() => setActiveRace(null)}
               onPickWinner={handlePickRaceWinner}
+              onRetry={(candidate, error) => {
+                const retry = buildRaceRetryRequest(activeRace.prompt, candidate, error);
+                sendRaceTurn(retry.prompt, retry.repairContext);
+              }}
             />
           )}
 

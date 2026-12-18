@@ -97,3 +97,26 @@ test("adopted race does not take over current-version preview", () => {
 test("later generated version supersedes old pending race", () => {
   assert.equal(recoverPendingRace([historyRace,{...historyRace,id:"new-build",versionId:"version-2",artifact:undefined}]),null);
 });
+
+import { attachSandboxErrorReporting } from "../src/lib/sandbox-errors";
+import { buildRaceRetryRequest } from "../src/lib/race-retry";
+test("event-handler and async runtime errors are reported and listeners are cleaned up", () => {
+  const target = new EventTarget();
+  const reported: string[] = [];
+  const detach = attachSandboxErrorReporting(target as unknown as Window, message => reported.push(message));
+  const error = Object.assign(new Event("error"), {message:"Maximum call stack size exceeded",error:new Error("recursive move")});
+  target.dispatchEvent(error);
+  target.dispatchEvent(Object.assign(new Event("unhandledrejection"), {reason:new Error("async failed")}));
+  assert.deepEqual(reported,["Maximum call stack size exceeded","async failed"]);
+  detach();
+  target.dispatchEvent(error);
+  assert.equal(reported.length,2);
+});
+test("retry carries the original requirement, failed code and runtime diagnostic", () => {
+  if(historyRace.artifact?.type !== "race_result") throw new Error("bad fixture");
+  const prompt=buildRaceRetryRequest("2048",historyRace.artifact.candidates[0],"Maximum call stack size exceeded");
+  assert.match(prompt.prompt,/2048/);
+  assert.match(prompt.repairContext.errorMessage,/Maximum call stack/);
+  assert.match(prompt.repairContext.source,/valid/);
+  assert.doesNotMatch(prompt.prompt,/valid|Maximum call stack/);
+});

@@ -8,7 +8,7 @@ export function recoverPendingRace(messages: ChatMessage[]) {
     if (message.artifact?.type !== "race_result") continue;
     const race: RaceArtifact = message.artifact;
     if (race.selectedLaneId || race.selectedVersionId || !race.candidates.length) return null;
-    return { candidates: race.candidates, messageId: message.id };
+    return { candidates: race.candidates, messageId: message.id, prompt: race.prompt };
   }
   return null;
 }

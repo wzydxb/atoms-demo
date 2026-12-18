@@ -1,5 +1,6 @@
 "use client";
 
+import { attachSandboxErrorReporting } from "@/lib/sandbox-errors";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Script from "next/script";
 import {
@@ -126,6 +127,10 @@ export default function SandboxFramePage() {
       lastReportedErrorRef.current = "";
     }
   }, [compiled]);
+
+  useEffect(() => attachSandboxErrorReporting(window, (errorMessage, stack) => {
+    window.parent?.postMessage({ type: "ATOMS_RUNTIME_ERROR", errorMessage, stack }, "*");
+  }), []);
 
   // Console log forwarder
   useEffect(() => {

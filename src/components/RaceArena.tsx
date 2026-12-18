@@ -20,6 +20,8 @@ interface LaneFrameProps {
   isPicked: boolean;
   selectingLane: "A" | "B" | null;
   onPickWinner: (candidate: RaceCandidate) => void;
+  onRetry?: (candidate: RaceCandidate, error?: string) => void;
+  isStreaming?: boolean;
 }
 
 function RaceSandboxLane({
@@ -27,6 +29,8 @@ function RaceSandboxLane({
   isPicked,
   selectingLane,
   onPickWinner,
+  onRetry,
+  isStreaming,
 }: LaneFrameProps) {
   const { locale, t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -83,12 +87,12 @@ function RaceSandboxLane({
   }, [frameReady, candidate.status, candidate.files]);
 
   useEffect(() => {
-    if (candidate.status !== "ready") return;
+    if (candidate.status !== "ready" || previewError) return;
     const timer = setTimeout(() => {
       if (!previewRunning) setPreviewError(locale === "zh" ? "预览加载超时，请重新加载。" : "Preview timed out. Reload to try again.");
     }, 15000);
     return () => clearTimeout(timer);
-  }, [candidate.status, frameNonce, locale, previewRunning]);
+  }, [candidate.status, frameNonce, locale, previewRunning, previewError]);
 
   const reloadPreview = () => {
     renderSent.current = false;
@@ -203,6 +207,9 @@ function RaceSandboxLane({
             <button type="button" onClick={reloadPreview} className="rounded-lg bg-white border px-3 py-2 text-xs cursor-pointer">
               {locale === "zh" ? "重新加载预览" : "Reload preview"}
             </button>
+            {onRetry && <button type="button" disabled={isStreaming} onClick={() => onRetry(candidate, previewError)} className="rounded-lg bg-violet-600 text-white px-3 py-2 text-xs cursor-pointer disabled:opacity-40">
+              {locale === "zh" ? "修复并重新赛马" : "Fix and rerun race"}
+            </button>}
           </div>
         )}
         {candidate.status === "streaming" && (
@@ -242,6 +249,9 @@ function RaceSandboxLane({
             <p className="text-xs font-semibold text-rose-800 max-w-xs">
               {candidate.errorMessage}
             </p>
+            {onRetry && <button type="button" disabled={isStreaming} onClick={() => onRetry(candidate)} className="mt-3 rounded-lg bg-violet-600 text-white px-3 py-2 text-xs cursor-pointer disabled:opacity-40">
+              {locale === "zh" ? "重新赛马" : "Retry race"}
+            </button>}
           </div>
         )}
 
@@ -266,6 +276,7 @@ interface RaceArenaProps {
   canClose: boolean;
   onClose: () => void;
   onPickWinner: (candidate: RaceCandidate) => void;
+  onRetry?: (candidate: RaceCandidate, error?: string) => void;
 }
 
 export function RaceArena({
@@ -276,6 +287,7 @@ export function RaceArena({
   canClose,
   onClose,
   onPickWinner,
+  onRetry,
 }: RaceArenaProps) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState<"split" | "A" | "B">("split");
@@ -375,6 +387,8 @@ export function RaceArena({
               isPicked={selectedLaneId === "A"}
               selectingLane={selectingLane}
               onPickWinner={onPickWinner}
+              onRetry={onRetry}
+              isStreaming={isStreaming}
             />
           )}
           {laneB && (viewMode === "split" || viewMode === "B") && (
@@ -384,6 +398,8 @@ export function RaceArena({
               isPicked={selectedLaneId === "B"}
               selectingLane={selectingLane}
               onPickWinner={onPickWinner}
+              onRetry={onRetry}
+              isStreaming={isStreaming}
             />
           )}
         </div>

@@ -54,6 +54,7 @@ export interface RunRaceInput {
   prompt: string;
   customLlm?: CustomLlmConfig;
   locale?: "zh" | "en";
+  repairContext?: { errorMessage: string; source: string };
   signal?: AbortSignal;
 }
 
@@ -183,7 +184,8 @@ ${spec.styleDirectiveZh}
 2. 仅输出一个完整高内聚的 \`<file path="src/App.tsx">\`，包含 \`export default function App()\`。严禁引用未创建的文件或第三方外部库（仅允许 import "react" 与 "lucide-react"）。
 3. **严禁空壳占位注释**：绝对禁止写 "// TODO"、"// 实现逻辑" 等未完成代码！所有交互、状态增删筛选、图表或游戏算法必须 100% 完整实现且打开即玩，并用 try/catch 包裹 localStorage 持久化。
 
-4. 保持代码紧凑，控制在 180 行以内，避免大段示例数据。必须在输出预算内完整闭合代码与标签。
+4. 交互必须避免无限递归：游戏结束判断不要调用移动/更新函数，状态更新优先使用函数式 setState。
+5. 保持代码紧凑，控制在 180 行以内，避免大段示例数据。必须在输出预算内完整闭合代码与标签。
 
 【严格输出格式】
 <version_title>${spec.modelLabel}: 简短中文方案标题</version_title>
@@ -206,7 +208,8 @@ STRICT RULES:
 2. Output a single cohesive \`<file path="src/App.tsx">\` with \`export default function App()\`. Only import from \`"react"\` and \`"lucide-react"\`.
 3. ZERO STUBS OR TODOS: Every interactive feature, state reducer, or game loop must be 100% working immediately, with localStorage persistence wrapped in try/catch.
 
-4. Keep code compact, under 180 lines, with small sample data. Finish all code and tags within the output budget.
+4. Avoid recursive game-over checks calling move handlers. Prefer functional state updates.
+5. Keep code compact, under 180 lines, with small sample data. Finish all code and tags within the output budget.
 
 OUTPUT FORMAT:
 <version_title>${spec.modelLabel}: Short Title</version_title>
@@ -225,6 +228,10 @@ OUTPUT FORMAT:
           }: ${input.prompt}\n\n=== EXISTING PROJECT FILES ===\n${serializedExisting}`
         : `${isZh ? "用户需求" : "User Request"}: ${input.prompt}`;
 
+      const repairPayload = input.repairContext
+        ? `\n\nPrevious preview failed: ${input.repairContext.errorMessage}\nFix the root cause instead of hiding exceptions. Game-over checks must not recursively call move handlers. Previous failing src/App.tsx for diagnosis:\n${input.repairContext.source}`
+        : "";
+
       try {
         const signal = AbortSignal.any([
           ...(input.signal ? [input.signal] : []),
@@ -233,7 +240,7 @@ OUTPUT FORMAT:
         const parsed = await generateRaceCandidate(
           [
             { role: "system", content: systemPrompt },
-            { role: "user", content: userPayload },
+            { role: "user", content: userPayload + repairPayload },
           ],
           { ...baseLlm, model: spec.model },
           {
