@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Keyboard,
   Monitor,
   Tablet,
   Smartphone,
@@ -311,6 +312,14 @@ export function AppViewer({
 
         {/* Right Controls: Console & Open Standalone */}
         <div className="flex items-center gap-1.5">
+          <button type="button" disabled={!sandboxReady || visualMode !== "off"} onClick={() => {
+            iframeRef.current?.focus();
+            iframeRef.current?.contentWindow?.focus();
+            postToSandbox({ type: "ATOMS_FOCUS_PREVIEW" });
+          }} aria-label={locale === "zh" ? "键盘操作" : "Keyboard controls"} title={locale === "zh" ? "将键盘焦点移入预览，点击输入框即可继续编辑" : "Focus the preview for keyboard controls; click an input to resume editing"}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-40">
+            <Keyboard className="w-3.5 h-3.5" /><span className="hidden md:inline">{locale === "zh" ? "键盘操作" : "Keyboard"}</span>
+          </button>
           <button
             onClick={() => setShowConsole(!showConsole)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${

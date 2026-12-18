@@ -952,6 +952,12 @@ async function runAlexEngineer(params: {
 4. 允许使用的 import 仅限：\`"react"\`、\`"lucide-react"\` 以及你本次实际输出的 \`src/\` 相对路径文件。严禁 import 未创建的文件或第三方外部库（recharts、framer-motion 等）。
 5. 数据持久化：用 \`try/catch\` 包裹 \`localStorage\`（注意初始化读取 \`localStorage\` 时做好空值与格式校验，避免 \`null.value\` 空指针崩溃）。
 
+【键盘与游戏状态规范】
+- 在 useEffect 依赖数组中读取回调前，必须先声明该回调；优先用函数式 setState 更新，使键盘监听读取最新状态。
+- 方向键需要 preventDefault，并忽略输入框 / 可编辑元素；游戏同时提供屏幕操作按钮。
+- 对 2048：纯滑动也算有效移动，不能只在合并时更新棋盘；每个方块每回合只合并一次，计分只累加本回合合并值，结束检查不得递归调用移动函数。
+- summary 只描述代码修改；未做实际交互验证时，不得声称“已验证正常”或“操作已验收”。
+
 【严格输出格式（必须用 <file path="..."> 包裹每个文件）】
 <version_title>简短中文版本标题（例如：Version 1: 2048 数字合并益智小游戏）</version_title>
 <summary>用 1~3 句亲切自然的中文告诉用户你实现了或修改了哪些核心功能。</summary>
@@ -975,6 +981,12 @@ STRICT SANDBOX RULES (CRITICAL FOR ZERO ERRORS):
 3. ZERO STUBS OR PLACEHOLDERS: NEVER leave \`// TODO\`, \`// implement logic here\`, or \`// ... rest of code\` comments! Every algorithm, keyboard/click handler, filter, form, or game loop MUST be 100% implemented and immediately functional.
 4. Allowed imports ONLY: \`"react"\`, \`"lucide-react"\`, and relative \`src/\` files that actually exist in the project. Never import uninstalled npm libraries.
 5. Persist stateful data safely in \`localStorage\` wrapped in \`try/catch\` with defensive null checks.
+
+KEYBOARD AND GAME STATE:
+- Declare callbacks before reading them in hook dependency arrays. Prefer functional state updates so keyboard listeners always use the latest board/state.
+- Prevent default arrow scrolling, ignore text inputs/contenteditable, and provide on-screen controls.
+- In 2048, sliding without merging is a valid move. Merge each tile at most once per turn; score only newly merged values; never recurse into move handlers during game-over checks.
+- Summaries describe code changes only. Do not claim interactions were verified unless they were actually tested.
 
 OUTPUT FORMAT (STRICT XML TAGS):
 <version_title>Short milestone title (e.g. Version 1: Interactive 2048 Puzzle)</version_title>

@@ -186,6 +186,9 @@ export default function SandboxFramePage() {
         if (e.source === window.parent) {
           window.parent.postMessage({ type: "ATOMS_SANDBOX_READY" }, "*");
         }
+      } else if (data.type === "ATOMS_FOCUS_PREVIEW" && e.source === window.parent) {
+        window.focus();
+        rootRef.current?.focus({ preventScroll: true });
       } else if (data.type === "ATOMS_RENDER_FILES") {
         setFiles(data.files || {});
         setEntryFile(data.entryFile || "src/App.tsx");
@@ -377,6 +380,7 @@ export default function SandboxFramePage() {
       <div
         ref={rootRef}
         id="atoms-app-root"
+        tabIndex={-1}
         className={visualMode !== "off" ? "cursor-crosshair select-none" : ""}
       >
         {compiled.error ? (
