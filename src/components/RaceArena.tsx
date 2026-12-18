@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Combine,
   Trophy,
   Loader2,
   Columns2,
@@ -275,6 +276,7 @@ interface RaceArenaProps {
   selectingLane: "A" | "B" | null;
   canClose: boolean;
   onClose: () => void;
+  onOpenFusion?: () => void;
   onPickWinner: (candidate: RaceCandidate) => void;
   onRetry?: (candidate: RaceCandidate, error?: string) => void;
 }
@@ -286,10 +288,11 @@ export function RaceArena({
   selectingLane,
   canClose,
   onClose,
+  onOpenFusion,
   onPickWinner,
   onRetry,
 }: RaceArenaProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [viewMode, setViewMode] = useState<"split" | "A" | "B">("split");
 
   const laneA = candidates.find((c) => c.laneId === "A");
@@ -319,6 +322,7 @@ export function RaceArena({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenFusion && <button type="button" onClick={onOpenFusion} disabled={isStreaming} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 bg-violet-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-40"><Combine className="w-3.5 h-3.5" />{locale === "zh" ? "方案融合台" : "Fusion Studio"}</button>}
           <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-semibold">
             <button
               type="button"

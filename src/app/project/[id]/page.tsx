@@ -32,6 +32,7 @@ import {
   CustomLlmConfig,
   ProjectDetail,
   RaceArtifact,
+  FusionArtifact,
   RaceCandidate,
   VisualEditPin,
   WorkspaceMode,
@@ -39,6 +40,7 @@ import {
 import { StreamEvent } from "@/lib/agent-orchestrator";
 import type { RaceStreamEvent, RunRaceInput } from "@/lib/race-orchestrator";
 import { AppViewer } from "@/components/AppViewer";
+import { FusionWorkbench, type FusionSource } from "@/components/FusionWorkbench";
 import { RaceArena } from "@/components/RaceArena";
 import { buildRaceRetryRequest } from "@/lib/race-retry";
 import { recoverPendingRace } from "@/lib/race-recovery";
@@ -142,6 +144,7 @@ export default function ProjectWorkspacePage() {
   const [deepResearch, setDeepResearch] = useState(false);
   const [raceMode, setRaceMode] = useState(false);
   const [codeSourceSelection, setCodeSourceSelection] = useState<CodeSourceSelection>(null);
+  const [fusionDialog, setFusionDialog] = useState<{ source: FusionSource; draft?: { messageId: string; artifact: FusionArtifact } } | null>(null);
   const [visualPins, setVisualPins] = useState<VisualEditPin[]>([]);
 
   // Active Race Arena state (when streaming a race or comparing candidates)
@@ -705,9 +708,14 @@ export default function ProjectWorkspacePage() {
     );
   }
 
-  const latestRaceArtifact = [...project.messages].reverse().find((message) => message.artifact?.type === "race_result")?.artifact;
+  const latestRaceMessage = [...project.messages].reverse().find((message) => message.artifact?.type === "race_result");
+  const latestRaceArtifact = latestRaceMessage?.artifact;
   const latestCodeRace = latestRaceArtifact?.type === "race_result" ? latestRaceArtifact : undefined;
   const codeRace = activeRace || latestCodeRace;
+  const codeRaceMessageId = activeRace ? activeRace.messageId : latestRaceMessage?.id;
+  const openFusion = (candidates: RaceCandidate[], messageId?: string) => {
+    if (messageId) setFusionDialog({ source: { messageId, candidates } });
+  };
   const defaultCompare = Boolean(activeRace || !project.currentVersion || (latestCodeRace?.selectedVersionId && latestCodeRace.selectedVersionId === project.currentVersionId));
   const showCodeComparison = shouldCompareCode(codeRace?.candidates, codeSourceSelection, defaultCompare);
   const compareCandidates = (codeRace?.candidates || []).filter((candidate) => candidate.files && Object.keys(candidate.files).length > 0);
@@ -1049,6 +1057,12 @@ export default function ProjectWorkspacePage() {
                         }
                         onRevertVersion={handleRevert}
                         onOpenCodeTab={() => setActiveTab("code")}
+                        onOpenFusion={(race, messageId) => openFusion(race.candidates, messageId)}
+                        onOpenFusionDraft={(artifact, messageId) => {
+                          const origin = project.messages.find((message) => message.id === artifact.sourceMessageId)?.artifact;
+                          if (messageId && origin?.type === "race_result") setFusionDialog({ source: { messageId: artifact.sourceMessageId, candidates: origin.candidates }, draft: { messageId, artifact } });
+                          else setStreamError({ message: locale === "zh" ? "未找到融合来源方案。" : "Fusion source candidates were not found." });
+                        }}
                         onOpenRaceComparison={(
                           race: RaceArtifact,
                           msgId?: string
@@ -1215,6 +1229,7 @@ export default function ProjectWorkspacePage() {
               canClose={Boolean(project.currentVersion)}
               onClose={() => setActiveRace(null)}
               onPickWinner={handlePickRaceWinner}
+              onOpenFusion={activeRace.messageId && activeRace.candidates.filter((candidate) => candidate.status === "ready" && candidate.files).length === 2 && !isStreaming ? () => openFusion(activeRace.candidates, activeRace.messageId) : undefined}
               onRetry={(candidate, error) => {
                 const retry = buildRaceRetryRequest(activeRace.prompt, candidate, error, activeRace.messageId);
                 sendRaceTurn(retry.prompt, retry.repairContext);
@@ -1259,6 +1274,9 @@ export default function ProjectWorkspacePage() {
             <div className="h-full flex flex-col min-h-0">
               {codeRace && (
                 <div className="shrink-0 flex items-center gap-2 px-3 py-2 bg-slate-900 border-b border-slate-700 overflow-x-auto">
+                  <button type="button" disabled={!codeRaceMessageId || compareCandidates.length < 2 || isStreaming} onClick={() => openFusion(codeRace.candidates, codeRaceMessageId)} className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 bg-violet-600 text-white">
+                    {locale === "zh" ? "方案融合台" : "Fusion Studio"}
+                  </button>
                   <button type="button" disabled={compareCandidates.length < 2} onClick={() => setCodeSourceSelection("compare")}
                     className={`shrink-0 rounded-lg px-3 py-1.5 text-xs cursor-pointer disabled:opacity-40 ${showCodeComparison ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-300"}`}>
                     {locale === "zh" ? "并排对比" : "Side-by-side"}
@@ -1432,6 +1450,12 @@ export default function ProjectWorkspacePage() {
         </main>
       </div>
 
+      {fusionDialog && <FusionWorkbench key={fusionDialog.draft?.messageId || fusionDialog.source.messageId}
+        projectId={project.id} source={fusionDialog.source} initialDraft={fusionDialog.draft}
+        onClose={() => setFusionDialog(null)}
+        onSaved={(message) => setProject((previous) => previous && !previous.messages.some((item) => item.id === message.id) ? { ...previous, messages: [...previous.messages, message] } : previous)}
+        onAdopted={(updated) => { setProject(updated); setActiveRace(null); setRaceMode(false); setCodeSourceSelection("current"); setActiveTab("preview"); }}
+      />}
       <ApiSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

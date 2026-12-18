@@ -15,8 +15,9 @@ import {
   Wrench,
   Trophy,
   Columns2,
+  Combine,
 } from "lucide-react";
-import { AgentStep, ArtifactCard, RaceArtifact } from "@/lib/types";
+import { AgentStep, ArtifactCard, RaceArtifact, FusionArtifact } from "@/lib/types";
 import { useI18n } from "@/lib/i18n";
 
 export function StepsAccordion({
@@ -88,6 +89,8 @@ export function ArtifactRenderer({
   onOpenCodeTab,
   onResolveError,
   onOpenRaceComparison,
+  onOpenFusion,
+  onOpenFusionDraft,
 }: {
   artifact: ArtifactCard;
   messageId?: string;
@@ -97,6 +100,8 @@ export function ArtifactRenderer({
   onOpenCodeTab?: () => void;
   onResolveError?: (errMessage: string, stack?: string) => void;
   onOpenRaceComparison?: (race: RaceArtifact, messageId?: string) => void;
+  onOpenFusion?: (race: RaceArtifact, messageId?: string) => void;
+  onOpenFusionDraft?: (artifact: FusionArtifact, messageId?: string) => void;
 }) {
   const { locale, t } = useI18n();
 
@@ -311,6 +316,18 @@ export function ArtifactRenderer({
     );
   }
 
+  if (artifact.type === "fusion_result") {
+    return <div className="mt-2.5 rounded-2xl border border-fuchsia-200 bg-fuchsia-50/40 p-3.5 shadow-2xs">
+      <div className="flex items-center justify-between gap-2"><span className="inline-flex items-center gap-1 text-xs font-bold text-fuchsia-800"><Combine className="w-3.5 h-3.5" />{locale === "zh" ? "融合方案 C" : "Fusion C"}</span>
+        {onOpenFusionDraft && <button type="button" onClick={() => onOpenFusionDraft(artifact, messageId)} className="text-xs font-semibold text-fuchsia-700 hover:bg-fuchsia-100 rounded-lg px-2 py-1 cursor-pointer">{locale === "zh" ? "打开方案 C" : "Open C"}</button>}
+      </div>
+      <p className="mt-2 text-xs font-semibold text-slate-800">{artifact.versionTitle}</p>
+      <p className="mt-1 text-xs text-slate-600">{artifact.summary}</p>
+      <p className="mt-2 text-[11px] text-fuchsia-700">{locale === "zh" ? "布局" : "Layout"} {artifact.recipe.layout} · {locale === "zh" ? "视觉" : "Visual"} {artifact.recipe.visual} · {locale === "zh" ? "交互" : "Behavior"} {artifact.recipe.behavior}</p>
+      <p className="mt-1 text-[11px] text-slate-500">{artifact.selectedVersionId ? (locale === "zh" ? "已采纳为独立版本，A/B 原方案保留" : "Adopted as a version; A/B preserved") : (locale === "zh" ? "独立草稿 · 未覆盖当前版本" : "Independent draft · Current version unchanged")}</p>
+    </div>;
+  }
+
   if (artifact.type === "race_result") {
     return (
       <div className="mt-2.5 rounded-2xl border border-violet-200 bg-gradient-to-b from-violet-50/60 to-white p-3.5 shadow-2xs">
@@ -331,6 +348,7 @@ export function ArtifactRenderer({
           )}
         </div>
 
+        {onOpenFusion && messageId && artifact.candidates.filter((candidate) => candidate.status === "ready" && candidate.files).length === 2 && <button type="button" onClick={() => onOpenFusion(artifact, messageId)} className="mb-2.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-600 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"><Combine className="w-3.5 h-3.5" />{locale === "zh" ? "方案融合台" : "Fusion Studio"}</button>}
         <div className="grid grid-cols-2 gap-2">
           {artifact.candidates.map((cand) => {
             const isWinner = artifact.selectedLaneId === cand.laneId;

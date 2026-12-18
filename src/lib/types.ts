@@ -107,6 +107,27 @@ export interface RaceArtifact {
   selectedVersionId?: string;
 }
 
+export interface FusionRecipe {
+  layout: "A" | "B";
+  visual: "A" | "B";
+  behavior: "A" | "B";
+  regions: Array<{ source: "A" | "B"; description: string }>;
+  instruction: string;
+}
+
+export interface FusionArtifact {
+  type: "fusion_result";
+  sourceMessageId: string;
+  sourceModels: { A: string; B: string };
+  recipe: FusionRecipe;
+  model: string;
+  files: Record<string, string>;
+  versionTitle: string;
+  summary: string;
+  highlights: string[];
+  selectedVersionId?: string;
+}
+
 export type ArtifactCard =
   | PrdArtifact
   | ArchitectureArtifact
@@ -114,7 +135,8 @@ export type ArtifactCard =
   | ResearchArtifact
   | SeoArtifact
   | IssueReportArtifact
-  | RaceArtifact;
+  | RaceArtifact
+  | FusionArtifact;
 
 export interface VisualEditPin {
   id: string;
