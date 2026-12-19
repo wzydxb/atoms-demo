@@ -21,11 +21,11 @@ export function resolveLlmConfig(custom?: CustomLlmConfig): ResolvedLlmConfig {
   let model =
     custom?.model?.trim() ||
     process.env.OPENAI_MODEL?.trim() ||
-    "glm-4-air-250414";
+    "glm-4.5-flash";
 
-  // Automatically upgrade legacy Zhipu 9B flash ID to high-capability glm-4-air-250414 (with free fallback on quota error)
+  // Automatically upgrade legacy Zhipu 9B flash ID to free-tier glm-4.5-flash (with automatic fallback to glm-4-flash-250414)
   if (baseUrl.includes("bigmodel.cn") && model === "glm-4-flash") {
-    model = "glm-4-air-250414";
+    model = "glm-4.5-flash";
   }
 
   return {
@@ -153,6 +153,13 @@ export interface LlmMessage {
   content: string;
 }
 
+function buildExtraBody(baseUrl: string, model: string): Record<string, unknown> {
+  if (baseUrl.includes("bigmodel.cn") && /^glm-4\.[5-9]/i.test(model)) {
+    return { thinking: { type: "disabled" } };
+  }
+  return {};
+}
+
 export async function completeChat(
   messages: LlmMessage[],
   config: ResolvedLlmConfig,
@@ -180,6 +187,7 @@ export async function completeChat(
       temperature: options?.temperature ?? 0.5,
       max_tokens: options?.maxTokens ?? 4095,
       stream: false,
+      ...buildExtraBody(config.baseUrl, config.model),
     }),
     signal: options?.signal,
   });
@@ -245,6 +253,7 @@ export async function streamChat(
       temperature: options?.temperature ?? 0.4,
       max_tokens: Math.min(options?.maxTokens ?? 4095, 4095),
       stream: true,
+      ...buildExtraBody(config.baseUrl, config.model),
     }),
     signal: options?.signal,
   });
