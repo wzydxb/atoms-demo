@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { runMultiAgentTurn, StreamEvent } from "@/lib/agent-orchestrator";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 export async function POST(
   req: NextRequest,
@@ -36,6 +36,7 @@ export async function POST(
             visualPins: body.visualPins,
             errorContext: body.errorContext,
             customLlm: body.customLlm,
+            skipUserMessage: Boolean(body.skipUserMessage),
             locale: body.locale === "en" ? "en" : "zh",
             signal: req.signal,
           },

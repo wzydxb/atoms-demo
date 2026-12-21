@@ -231,14 +231,19 @@ export default function ProjectWorkspacePage() {
       overrideResearch?: boolean;
       pins?: VisualEditPin[];
       errorContext?: { errorMessage: string; stack?: string };
+      skipUserMessage?: boolean;
+      isAutoContinuation?: boolean;
     }) => {
-      if (isStreaming) return;
+      if (isStreaming && !opts.isAutoContinuation) return;
       setStreamError(null);
       setIsStreaming(true);
 
       const controller = new AbortController();
       abortRef.current = controller;
       const latestCustomLlm = loadSavedLlmConfig();
+      const effectiveMode = opts.overrideMode || mode;
+      const effectiveIntent = opts.overrideIntent || intent;
+      let shouldAutoContinueAlex = false;
 
       try {
         const res = await fetch(`/api/projects/${projectId}/chat`, {
@@ -246,8 +251,8 @@ export default function ProjectWorkspacePage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prompt: opts.prompt,
-            mode: opts.overrideMode || mode,
-            intent: opts.overrideIntent || intent,
+            mode: effectiveMode,
+            intent: effectiveIntent,
             deepResearch:
               opts.overrideResearch !== undefined
                 ? opts.overrideResearch
@@ -255,6 +260,7 @@ export default function ProjectWorkspacePage() {
             visualPins: opts.pins,
             errorContext: opts.errorContext,
             customLlm: latestCustomLlm,
+            skipUserMessage: Boolean(opts.skipUserMessage),
             locale,
           }),
           signal: controller.signal,
@@ -274,6 +280,9 @@ export default function ProjectWorkspacePage() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let receivedDone = false;
+        let receivedError = false;
+        let receivedVersion = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -291,7 +300,9 @@ export default function ProjectWorkspacePage() {
 
             const evt = JSON.parse(rawJson) as StreamEvent;
 
-            if (evt.type === "agent_status") {
+            if (evt.type === "done") {
+              receivedDone = true;
+            } else if (evt.type === "agent_status") {
               setLiveStatus({
                 agentId: evt.agentId,
                 statusText: evt.statusText,
@@ -309,6 +320,7 @@ export default function ProjectWorkspacePage() {
                   : prev
               );
             } else if (evt.type === "version_created") {
+              receivedVersion = true;
               setProject((prev) =>
                 prev
                   ? {
@@ -332,11 +344,32 @@ export default function ProjectWorkspacePage() {
               );
               setTitleDraft(evt.project.title);
             } else if (evt.type === "error") {
+              receivedError = true;
               setStreamError({
                 message: evt.message,
                 missingKey: evt.missingKey,
               });
             }
+          }
+        }
+
+        if (!receivedDone && !receivedError && !controller.signal.aborted) {
+          const latest = await fetchProject();
+          const hasVersionNow = Boolean(latest?.currentVersion) || receivedVersion;
+          if (
+            !hasVersionNow &&
+            !opts.isAutoContinuation &&
+            effectiveMode === "team" &&
+            effectiveIntent === "build"
+          ) {
+            shouldAutoContinueAlex = true;
+          } else if (!receivedVersion) {
+            setStreamError({
+              message:
+                locale === "zh"
+                  ? "代码生成流连接超时中断。请发送「@alex 继续生成代码」完成构建。"
+                  : "Code generation stream timed out before completion. Send '@alex continue building' to resume.",
+            });
           }
         }
       } catch (err) {
@@ -349,13 +382,25 @@ export default function ProjectWorkspacePage() {
           });
         }
       } finally {
-        setIsStreaming(false);
-        setLiveStatus(null);
-        setStreamingFile(null);
-        abortRef.current = null;
+        if (!shouldAutoContinueAlex) {
+          setIsStreaming(false);
+          setLiveStatus(null);
+          setStreamingFile(null);
+          abortRef.current = null;
+        }
+      }
+
+      if (shouldAutoContinueAlex) {
+        await sendTurn({
+          prompt: opts.prompt,
+          overrideMode: "engineer",
+          overrideIntent: "build",
+          skipUserMessage: true,
+          isAutoContinuation: true,
+        });
       }
     },
-    [projectId, isStreaming, mode, intent, deepResearch, locale]
+    [projectId, isStreaming, mode, intent, deepResearch, locale, fetchProject]
   );
 
   const sendRaceTurn = useCallback(

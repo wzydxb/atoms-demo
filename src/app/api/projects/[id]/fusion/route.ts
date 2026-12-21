@@ -6,7 +6,7 @@ import { buildFusionMessages, FusionInputError, parseFusionRecipe } from "@/lib/
 import type { ChatMessage, FusionArtifact } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 300;
 export type FusionStreamEvent = { type: "progress"; chars: number } | { type: "fusion_saved"; message: ChatMessage } | { type: "error"; message: string } | { type: "done" };
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {

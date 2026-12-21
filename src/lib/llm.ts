@@ -36,6 +36,41 @@ export function resolveLlmConfig(custom?: CustomLlmConfig): ResolvedLlmConfig {
   };
 }
 
+/**
+ * Uses Zhipu's fast free model (`glm-4-flash-250414`, separate concurrency pool, ~4s latency)
+ * for lightweight JSON planning cards (Iris/Emma/Bob/Sarah) when the primary Zhipu model is `glm-4.5*`,
+ * reserving the full `glm-4.5-flash` budget and concurrency bucket for Alex's TSX code generation.
+ */
+export function resolveFastPlannerConfig(
+  config: ResolvedLlmConfig
+): ResolvedLlmConfig {
+  if (
+    config.baseUrl.toLowerCase().includes("bigmodel.cn") &&
+    /^glm-4\.[5-9]/i.test(config.model)
+  ) {
+    return {
+      ...config,
+      model: "glm-4-flash-250414",
+    };
+  }
+  return config;
+}
+
+function resolveMaxOutputTokens(
+  baseUrl: string,
+  model: string,
+  requested?: number
+): number {
+  const want = requested ?? 4095;
+  if (
+    baseUrl.toLowerCase().includes("bigmodel.cn") &&
+    /^glm-4-(flash|air)/i.test(model)
+  ) {
+    return Math.min(want, 4095);
+  }
+  return Math.min(want, 8192);
+}
+
 export interface RaceContenderSpec {
   laneId: "A" | "B";
   model: string;
@@ -251,7 +286,11 @@ export async function streamChat(
       model: config.model,
       messages,
       temperature: options?.temperature ?? 0.4,
-      max_tokens: Math.min(options?.maxTokens ?? 4095, 4095),
+      max_tokens: resolveMaxOutputTokens(
+        config.baseUrl,
+        config.model,
+        options?.maxTokens
+      ),
       stream: true,
       ...buildExtraBody(config.baseUrl, config.model),
     }),

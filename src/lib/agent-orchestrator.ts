@@ -24,6 +24,7 @@ import {
   completeChat,
   extractJsonObject,
   parseXmlFileBlocks,
+  resolveFastPlannerConfig,
   resolveLlmConfig,
   streamChat,
 } from "./llm";
@@ -80,6 +81,7 @@ export interface OrchestrateInput {
     stack?: string;
   };
   customLlm?: CustomLlmConfig;
+  skipUserMessage?: boolean;
   locale?: "zh" | "en";
   signal?: AbortSignal;
 }
@@ -168,6 +170,7 @@ export async function runMultiAgentTurn(
   const isZh = detectedLang === "zh";
 
   const llmConfig = resolveLlmConfig(input.customLlm);
+  const plannerConfig = resolveFastPlannerConfig(llmConfig);
   if (!llmConfig.apiKey) {
     emit({
       type: "error",
@@ -198,13 +201,15 @@ export async function runMultiAgentTurn(
     ? "更新应用"
     : "Update application";
 
-  const userMsg = await appendChatMessage({
-    projectId: project.id,
-    role: "user",
-    content: input.prompt.trim() || defaultUserContent,
-    visualPins: input.visualPins?.length ? input.visualPins : undefined,
-  });
-  emit({ type: "message_saved", message: userMsg });
+  if (!input.skipUserMessage) {
+    const userMsg = await appendChatMessage({
+      projectId: project.id,
+      role: "user",
+      content: input.prompt.trim() || defaultUserContent,
+      visualPins: input.visualPins?.length ? input.visualPins : undefined,
+    });
+    emit({ type: "message_saved", message: userMsg });
+  }
 
   const mentioned = detectMentionedAgent(input.prompt);
   const existingFiles = project.currentVersion?.files || {};
@@ -228,7 +233,7 @@ export async function runMultiAgentTurn(
       input.prompt,
       existingFiles,
       isZh,
-      llmConfig,
+      plannerConfig,
       emit,
       input.signal
     );
@@ -244,11 +249,30 @@ export async function runMultiAgentTurn(
     Boolean(input.errorContext);
 
   if (isFastEngineerLane) {
+    const recoveredPrd =
+      Object.keys(existingFiles).length === 0
+        ? ([...project.messages]
+            .reverse()
+            .find((m) => m.artifact?.type === "prd")?.artifact as
+            | PrdArtifact
+            | undefined)
+        : undefined;
+    const recoveredArch =
+      Object.keys(existingFiles).length === 0
+        ? ([...project.messages]
+            .reverse()
+            .find((m) => m.artifact?.type === "architecture")?.artifact as
+            | ArchitectureArtifact
+            | undefined)
+        : undefined;
+
     await runAlexEngineer({
       project,
       userPrompt: input.prompt,
       existingFiles,
       themeName: `${themeObj.name} (Primary: ${themeObj.primary})`,
+      prd: recoveredPrd,
+      architecture: recoveredArch,
       visualPins: input.visualPins,
       errorContext: input.errorContext,
       isZh,
@@ -267,7 +291,7 @@ export async function runMultiAgentTurn(
       project.id,
       input.prompt,
       isZh,
-      llmConfig,
+      plannerConfig,
       emit,
       input.signal
     );
@@ -373,7 +397,7 @@ export async function runMultiAgentTurn(
       project.id,
       input.prompt,
       isZh,
-      llmConfig,
+      plannerConfig,
       emit,
       input.signal
     );
@@ -389,7 +413,7 @@ export async function runMultiAgentTurn(
       researchContext,
       `${themeObj.name} (${themeObj.primary})`,
       isZh,
-      llmConfig,
+      plannerConfig,
       emit,
       input.signal
     );
@@ -407,7 +431,7 @@ export async function runMultiAgentTurn(
     prdArtifact,
     existingFiles,
     isZh,
-    llmConfig,
+    plannerConfig,
     emit,
     input.signal
   );
@@ -947,7 +971,7 @@ async function runAlexEngineer(params: {
 
 【沙盒编码硬性规范（确保一次编译通过零报错）】
 1. 主入口文件必须是 \`src/App.tsx\`，且包含 \`export default function App()\`。**严禁生成 \`src/index.tsx\` 或 \`src/main.tsx\`！**
-2. **高内聚文件组织**：优先将核心状态、辅助子组件与完整算法高内聚地写在 \`src/App.tsx\`（或最多加 1 个辅助数据文件，共 1~2 个文件），避免跨多文件漏写组件或类型同名冲突！TypeScript 的 \`type\` / \`interface\` 命名请加 \`Item\` / \`Props\` / \`Data\` 后缀（如 \`TileData\`），切勿与组件函数同名！
+2. **高内聚且精炼的代码组织**：优先将核心状态、辅助子组件与完整算法高内聚地写在 \`src/App.tsx\`（共 1~2 个文件，代码量精炼控制在 160~240 行左右，使用数据驱动循环渲染替代冗长重复的静态 JSX 块，以提升流式交付速度），避免跨多文件漏写组件或类型同名冲突！TypeScript 的 \`type\` / \`interface\` 命名请加 \`Item\` / \`Props\` / \`Data\` 后缀（如 \`TileData\`），切勿与组件函数同名！
 3. **严禁空壳占位代码（生死红线！）**：**绝对禁止**在函数里写 \`// 实现移动逻辑\`、\`// 初始化游戏逻辑\`、\`// TODO\`、\`// 此处省略\` 等未实现的空注释！所有业务逻辑和算法（例如 2048 游戏的随机生成 2/4 方块、上下左右滑动合并与计分、键盘 ArrowKeys 监听 + 屏幕方向按钮、游戏结束判定与重新开始）**必须 100% 完整实现、打开即可直接操作或游玩**！
 4. 允许使用的 import 仅限：\`"react"\`、\`"lucide-react"\` 以及你本次实际输出的 \`src/\` 相对路径文件。严禁 import 未创建的文件或第三方外部库（recharts、framer-motion 等）。
 5. 数据持久化：用 \`try/catch\` 包裹 \`localStorage\`（注意初始化读取 \`localStorage\` 时做好空值与格式校验，避免 \`null.value\` 空指针崩溃）。
@@ -1144,9 +1168,9 @@ OUTPUT FORMAT (STRICT XML TAGS):
     : Object.keys(mergedFiles).find((k) => k.endsWith("App.tsx")) ||
       generatedPaths[0];
 
-  // SERVER-SIDE PRE-FLIGHT COMPILE & LINK VALIDATION + AUTO-REPAIR LOOP (within Vercel 60s budget)
+  // SERVER-SIDE PRE-FLIGHT COMPILE & LINK VALIDATION + AUTO-REPAIR LOOP
   const preflightErrors = validateGeneratedProject(mergedFiles, entryFile);
-  if (preflightErrors.length > 0 && Date.now() - turnStartMs < 24000) {
+  if (preflightErrors.length > 0 && Date.now() - turnStartMs < 150000) {
     for (const st of activeSteps) st.status = "done";
     activeSteps.push({
       id: "ax-preflight-fix",
