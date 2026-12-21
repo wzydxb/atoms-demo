@@ -255,7 +255,7 @@ OUTPUT FORMAT:
       try {
         const signal = AbortSignal.any([
           ...(input.signal ? [input.signal] : []),
-          AbortSignal.timeout(90_000),
+          AbortSignal.timeout(240_000),
         ]);
         const parsed = await generateRaceCandidate(
           [

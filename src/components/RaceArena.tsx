@@ -245,7 +245,7 @@ function RaceSandboxLane({
         )}
 
         {candidate.status === "error" && (
-          <div className="absolute inset-0 z-10 bg-rose-50/50 flex flex-col items-center justify-center p-6 text-center">
+          <div className="absolute inset-0 z-10 bg-rose-50 flex flex-col items-center justify-center p-6 text-center">
             <AlertTriangle className="w-7 h-7 text-rose-500 mb-2" />
             <p className="text-xs font-semibold text-rose-800 max-w-xs">
               {candidate.errorMessage}

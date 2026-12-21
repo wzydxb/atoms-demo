@@ -19,7 +19,7 @@ export async function generateRaceCandidate(
       const raw = await streamChat(requestMessages, { ...config, model: actualModel },
         (_chunk, full) => options.onProgress(full.length), {
           temperature: options.temperature,
-          maxTokens: 4095,
+          maxTokens: 8192,
           signal: options.signal,
           onModelResolved: (model) => { actualModel = model; },
         });

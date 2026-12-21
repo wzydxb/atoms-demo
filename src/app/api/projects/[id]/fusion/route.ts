@@ -32,7 +32,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       async start(controller) {
         const emit = (event: FusionStreamEvent) => { try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch {} };
         try {
-          const signal = AbortSignal.any([req.signal, AbortSignal.timeout(90_000)]);
+          const signal = AbortSignal.any([req.signal, AbortSignal.timeout(240_000)]);
           let lastEmit = 0;
           const generated = await generateRaceCandidate(messages, config, { signal, temperature: 0.3, onProgress: (chars) => {
             if (Date.now() - lastEmit > 300) { lastEmit = Date.now(); emit({ type: "progress", chars }); }
