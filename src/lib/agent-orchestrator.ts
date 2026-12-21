@@ -980,6 +980,7 @@ async function runAlexEngineer(params: {
 - 在 useEffect 依赖数组中读取回调前，必须先声明该回调；优先用函数式 setState 更新，使键盘监听读取最新状态。
 - 方向键需要 preventDefault，并忽略输入框 / 可编辑元素；游戏同时提供屏幕操作按钮。
 - 对 2048：纯滑动也算有效移动，不能只在合并时更新棋盘；每个方块每回合只合并一次，计分只累加本回合合并值，结束检查不得递归调用移动函数。
+- **严禁自定义伪 setScore 回调陷阱**：移动辅助函数必须是纯函数（例如返回 \`{ board: nextBoard, gained, moved }\`），**绝不要**把自定义的 \`const setScore = (n: number) => setGameState(...)\` 传给移动函数去调 \`setScore(prev => prev + gained)\`（否则会把函数对象存入 \`score\` 导致分数空白不计分）！仅当 \`moved === true\` 时才生成新随机方块，并在一次 \`setGameState(prev => ...)\` 中原子更新 \`board\`、\`score\` 与 \`bestScore\`。
 - summary 只描述代码修改；未做实际交互验证时，不得声称“已验证正常”或“操作已验收”。
 
 【严格输出格式（必须用 <file path="..."> 包裹每个文件）】
@@ -1010,6 +1011,7 @@ KEYBOARD AND GAME STATE:
 - Declare callbacks before reading them in hook dependency arrays. Prefer functional state updates so keyboard listeners always use the latest board/state.
 - Prevent default arrow scrolling, ignore text inputs/contenteditable, and provide on-screen controls.
 - In 2048, sliding without merging is a valid move. Merge each tile at most once per turn; score only newly merged values; never recurse into move handlers during game-over checks.
+- Pure move helpers ONLY: return \`{ board: nextBoard, gained, moved }\` from move helpers and update \`board\`, \`score\`, and \`bestScore\` atomically in a single \`setState(prev => ...)\` call when \`moved === true\`. NEVER pass a custom \`(n: number) => void\` wrapper to helpers that call \`setScore(prev => prev + gained)\`.
 - Summaries describe code changes only. Do not claim interactions were verified unless they were actually tested.
 
 OUTPUT FORMAT (STRICT XML TAGS):

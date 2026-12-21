@@ -1,5 +1,8 @@
 import * as Babel from "@babel/standalone";
-import { findHookDeclarationOrderIssues } from "./hook-order-validator";
+import {
+  findCustomSetterUpdaterIssues,
+  findHookDeclarationOrderIssues,
+} from "./hook-order-validator";
 
 export function normalizeVirtualPath(pathStr: string): string {
   const parts = pathStr.replace(/^\/+/, "").split("/");
@@ -181,6 +184,7 @@ export function validateGeneratedProject(
     // 2. Check imports (missing relative files or unsupported npm libraries)
     const sanitized = sanitizeTypeScriptSource(rawSource);
     diagnostics.push(...findHookDeclarationOrderIssues(sanitized, filePath));
+    diagnostics.push(...findCustomSetterUpdaterIssues(sanitized, filePath));
     const importRegex =
       /import\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
     let im: RegExpExecArray | null;
